@@ -10,6 +10,7 @@
 #include "gpu/bbgpu.h"
 #include "gpu_process.h"
 #include "runtime_patch_guard.h"
+#include "loader_bounds.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang.
 #endif
@@ -48,7 +49,6 @@
 #define SYM(name) #name
 #endif
 
-typedef struct { uint64_t address, size, flags; } Segment;
 typedef struct { uint64_t target, kind, value, addend; } Reloc;
 static char (*names)[128];
 static uint64_t import_count;
@@ -565,15 +565,11 @@ static int sfo_value(const char *path, const char *key, char *text, size_t text_
     }
     return 0;
 }
-static int mapped(Segment *segments, uint64_t count, uint64_t address, uint64_t bytes) {
-    for (uint64_t i = 0; i < count; ++i)
-        if (address >= segments[i].address && bytes <= segments[i].size &&
-            address - segments[i].address <= segments[i].size - bytes) return 1;
-    return 0;
-}
 /* BBPATCH2 (patches.py): the patches' image base, then byte writes at image offsets, applied
- * after relocation. A write may replace a whole base-relative pointer slot (60/90 FPS++ swap
- * function pointers): the patch holds the address at the patches' base, rebased here. */
+ * after relocation and before protect(). A write may replace a whole base-relative pointer slot
+ * (60/90 FPS++ swap function pointers): the patch holds the address at the patches' base, rebased
+ * here. Writes and those pointers may reach the code caves past the code segment's end
+ * (patchable(), loader_bounds.h). */
 static void apply_patches(const char *path, Segment *segments, uint64_t ns, const Reloc *relocs, uint64_t nr) {
     FILE *f=fopen(path,"rb");
     char magic[8];
@@ -586,7 +582,7 @@ static void apply_patches(const char *path, Segment *segments, uint64_t ns, cons
     if (checked) fail("bad patch entry or file extent");
     for (uint64_t i=0;i<count;++i) {
         uint64_t offset=read64(f), length=read64(f);
-        if (!length || length>sizeof(data) || !mapped(segments,ns,offset,length) || fread(data,1,length,f)!=length)
+        if (!length || length>sizeof(data) || !patchable(segments,ns,offset,length) || fread(data,1,length,f)!=length)
             fail("bad patch entry");
         uint64_t slots[sizeof(data)/8]; size_t nslots=0;
         for (uint64_t r=0;r<nr;++r) {
@@ -594,7 +590,7 @@ static void apply_patches(const char *path, Segment *segments, uint64_t ns, cons
             uint64_t target=relocs[r].target, value;
             if (relocs[r].kind || target<offset || target+8>offset+length) fail("patch overlaps a relocation");
             memcpy(&value,data+(target-offset),8);
-            if (value<base || !mapped(segments,ns,value-base,1)) fail("patch writes a pointer outside the image");
+            if (value<base || !patchable(segments,ns,value-base,1)) fail("patch writes a pointer outside the image");
             slots[nslots++]=target;
         }
         memcpy(image+offset,data,length);

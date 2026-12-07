@@ -3,7 +3,9 @@ import contextlib
 import io
 import os
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -304,6 +306,153 @@ class CodePatchWritesTest(unittest.TestCase):
         writes, names, log = self.run_writes(elf=stub_eboot(cave.CODE_END + 0x10), names=['90 FPS++'])
         self.assertEqual((writes, names), ([], ['90 FPS++']))
         self.assertIn('Patches: Code caves: unexpected code segment layout; code patches skipped', log)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# boot.bin segments of the 1.09 eboot, as bb-probe sees them: (image offset, p_memsz, ELF flags).
+# The code segment is RX and ends at cave.CODE_END; the data segment is RW.
+LAYOUT_109 = [(0x0, 0x50D96DC, 5), (0x50DC000, 0x5F70F4, 6)]
+LOADER_BOUNDS_TEST = ROOT / 'out' / 'loader-bounds-test'
+
+
+def loader_accepts(offset, length, segments=LAYOUT_109, code_tail=True):
+    """Mirror of patchable() in src/loader_bounds.h (code_tail=False: the old p_memsz-only rule)."""
+    for start, size, flags in segments:
+        if start <= offset and offset + length <= start + size:
+            return True
+    if code_tail:
+        for start, size, flags in segments:
+            end = start + size
+            if flags & 1 and end <= offset and offset + length <= (end + 0xFFF) & ~0xFFF:
+                return True
+    return False
+
+
+def read_patch_file(blob):
+    magic, base, count = struct.unpack_from('<8sQQ', blob)
+    assert (magic, base) == (b'BBPATCH2', patches.EBOOT_BASE)
+    writes, cursor = [], 24
+    for _ in range(count):
+        offset, size = struct.unpack_from('<QQ', blob, cursor)
+        cursor += 16
+        writes.append((offset, blob[cursor:cursor + size]))
+        cursor += size
+    assert cursor == len(blob)
+    return writes
+
+
+class LoaderAdmissionTest(unittest.TestCase):
+    """Every write of the default patches.bin must pass bb-probe's apply_patches bounds check.
+    Without the code-page tail rule every default launch stopped with "bad patch entry"."""
+
+    def test_layout_matches_cave_constants(self):
+        self.assertEqual(LAYOUT_109[0][0] + LAYOUT_109[0][1], cave.CODE_END)
+        self.assertEqual(LAYOUT_109[1][0] % 0x1000, 0)
+        self.assertGreaterEqual(LAYOUT_109[1][0], cave.CAVE_END)
+
+    def test_layout_matches_a_prepared_boot_image(self):
+        """When a prepared 1.09 image is around (not in CI), its segments are LAYOUT_109."""
+        for path in (ROOT / 'out/boot.bin', ROOT / 'out/patchcheck/boot.bin'):
+            try:
+                with path.open('rb') as f:
+                    header = f.read(56)
+                    if len(header) < 56 or header[:8] != b'BBPROBE2':
+                        continue
+                    count = struct.unpack_from('<Q', header, 24)[0]
+                    segments = [struct.unpack('<QQQ', f.read(24)) for _ in range(count)]
+            except OSError:
+                continue
+            self.assertEqual(segments, LAYOUT_109, path)
+            return
+        self.skipTest('no prepared BBPROBE2 boot.bin (needs the game)')
+
+    PRESETS = ('30', '60', '90', 'uncap')
+
+    @classmethod
+    def setUpClass(cls):
+        """patches.py's real main() for each frame rate preset, default settings, no BB_* switches,
+        on a stub eboot with the 1.09 segment layout: out/<preset>/patches.bin."""
+        cls.directory = tempfile.TemporaryDirectory()
+        root = Path(cls.directory.name)
+        elf = tiny_elf([(0, stub_image(), cave.CODE_END), (LAYOUT_109[1][0], b'', LAYOUT_109[1][1])])
+        clean = {k: v for k, v in os.environ.items() if not k.startswith('BB_')}
+        cls.files, cls.logs = {}, {}
+        for fps in cls.PRESETS:
+            out = root / fps
+            out.mkdir()
+            (out / 'eboot.elf').write_bytes(elf)
+            args = ['patches.py', '--fps', fps, '--out', str(out), '--settings', str(out / 'none.ini'),
+                    '--game-dir', str(out)]
+            with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(sys, 'argv', args), \
+                    contextlib.redirect_stdout(io.StringIO()) as log, contextlib.redirect_stderr(io.StringIO()):
+                patches.main()
+            cls.files[fps], cls.logs[fps] = out / 'patches.bin', log.getvalue()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.directory.cleanup()
+
+    def test_default_patch_file_has_the_code_patches(self):
+        for fps in self.PRESETS:
+            with self.subTest(fps=fps):
+                for name in ('Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS',
+                             'Crash guards'):
+                    self.assertIn(name, self.logs[fps])
+
+    def test_default_patch_file_passes_the_loader_rule(self):
+        for fps in self.PRESETS:
+            with self.subTest(fps=fps):
+                writes = read_patch_file(self.files[fps].read_bytes())
+                for offset, data in writes:
+                    self.assertTrue(loader_accepts(offset, len(data)),
+                                    f'{fps}: write {offset:#x}+{len(data)} would stop bb-probe ("bad patch entry")')
+                # The code caves are what needs the tail rule: the p_memsz rule refuses every one.
+                in_caves = [(o, d) for o, d in writes if cave.CAVE <= o < cave.CAVE_END]
+                self.assertTrue(in_caves)
+                self.assertFalse(any(loader_accepts(o, len(d), code_tail=False) for o, d in in_caves))
+
+    @unittest.skipUnless(LOADER_BOUNDS_TEST.exists(), 'build out/loader-bounds-test (bash build_macos.sh --test)')
+    def test_default_patch_file_passes_the_c_rule(self):
+        """src/loader_bounds.h itself, through tests/test_loader_bounds.c."""
+        for fps in self.PRESETS:
+            with self.subTest(fps=fps):
+                path = str(self.files[fps])
+                run = subprocess.run([str(LOADER_BOUNDS_TEST), path], capture_output=True, text=True, timeout=30)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                old = subprocess.run([str(LOADER_BOUNDS_TEST), '--memsz', path], capture_output=True, text=True,
+                                     timeout=30)
+                self.assertEqual(old.returncode, 1, old.stdout + old.stderr)
+
+
+
+class FixesSwitchTest(unittest.TestCase):
+    """BB_FIXES=0 drops exactly the five XML fixes (patches.FIXES) and keeps the rest; it is the
+    way out if one of them misbehaves in game."""
+
+    def build(self, env):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            (out / 'eboot.elf').write_bytes(
+                tiny_elf([(0, stub_image(), cave.CODE_END), (LAYOUT_109[1][0], b'', LAYOUT_109[1][1])]))
+            args = ['patches.py', '--fps', '60', '--out', str(out), '--settings', str(out / 'none.ini'),
+                    '--game-dir', str(out)]
+            clean = {k: v for k, v in os.environ.items() if not k.startswith('BB_')}
+            clean.update(env)
+            with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(sys, 'argv', args), \
+                    contextlib.redirect_stdout(io.StringIO()) as log, contextlib.redirect_stderr(io.StringIO()):
+                patches.main()
+            return log.getvalue(), read_patch_file((out / 'patches.bin').read_bytes())
+
+    def test_bb_fixes_0_drops_only_the_fixes(self):
+        default_log, default_writes = self.build({})
+        off_log, off_writes = self.build({'BB_FIXES': '0'})
+        for name in patches.FIXES:
+            self.assertIn(name, default_log)
+            self.assertNotIn(name, off_log)
+        for name in patches.FPS_PRESETS['60'] + ['Steady cloth', 'Crash guards']:
+            self.assertIn(name, default_log)
+            self.assertIn(name, off_log)
+        self.assertLess(len(off_writes), len(default_writes))
 
 
 if __name__ == '__main__':

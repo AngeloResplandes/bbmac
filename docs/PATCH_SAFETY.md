@@ -54,3 +54,20 @@ tests changed/unchanged bytes, disabled hooks, a late conflict, truncated/traili
 entries, overflow and restored file positions. It installs no hook and starts no
 game. Gameplay, visual output and performance have not been verified by these
 checks.
+
+## Code-page tail (code caves)
+
+`apply_patches` in `src/probe.c` accepts a write when it lies inside one boot.bin segment
+(`mapped()`, bounded by `p_memsz`) or, for an executable segment only, past the segment's end up to
+its 4 KiB page boundary (`patchable()`, `src/loader_bounds.h`; ported from Supermedo/bloodborne_pc
+c065c80). A rebased pointer slot may point there too. On the 1.09 eboot the code segment ends at
+`0x50d96dc` and the code caves of `scripts/cave.py` fill `[0x50d9700, 0x50da000)`: those bytes are
+mapped with the segment (the image is allocated page-rounded and `protect()` maps `round_page(size)`
+RX), unused by the game, and the data segment starts at the next page (`0x50dc000`). A write may not
+straddle the segment's end, and data segments get no tail.
+
+Without this rule every default launch stopped with "bad patch entry", because the default code
+patches (steady cloth, plant sway, jumps, crash guards) live in the caves. Checks:
+`out/loader-bounds-test` (built by `bash build_macos.sh --test`) runs the C rule, and
+`tests/test_code_patches.py` (`LoaderAdmissionTest`) builds the default `patches.bin` for each frame
+rate preset and checks every write against the rule, including through the C test.
