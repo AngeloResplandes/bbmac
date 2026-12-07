@@ -473,9 +473,13 @@ def code_patch_writes(elf, names, settings, audit):
             names.append(label)
             return True
         except ValueError as error:
-            print(f'Patches: {error}; {label.lower()} skipped')
+            print(f'Patches: {error}; {label.lower()} skipped', file=sys.stderr)
             return False
-    cave.check_segments(eboot_segments(elf))
+    try:
+        cave.check_segments(eboot_segments(elf))
+    except ValueError as error:
+        print(f'Patches: {error}; code patches skipped', file=sys.stderr)
+        return []
     import cloth_time
     steady = os.environ.get('BB_CLOTH_TIME') != '0' and add('Steady cloth time', cloth_time)
     if steady and settings.get('steady_cloth', '1') != '0' and os.environ.get('BB_STEADY_CLOTH') != '0':

@@ -260,7 +260,6 @@ class PatchSafetyTests(unittest.TestCase):
                   '--out',str(out),'--settings',str(out/'none.ini'),
                   '--patches-dir',str(folder),'--game-dir',str(out)]
             env={k:v for k,v in os.environ.items() if not k.startswith('BB_')}
-            env['BB_CODE_PATCHES']='0'  # the fake ELF has no real code segment
             result=subprocess.run(args,env=env,capture_output=True,text=True,timeout=10)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             self.assertIn("Patches: skipped other.xml/Someone else's 60 FPS:",result.stderr)
