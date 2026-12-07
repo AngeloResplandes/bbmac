@@ -120,6 +120,15 @@ if [[ ${1:-} == --test ]]; then
     out/mac-settings-test
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_mac_menu_assets.py
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_exit_menu_assets.py
+    # The loader's patch bounds (src/loader_bounds.h); test_code_patches.py runs it on the patch
+    # builder's default output, so build it first.
+    "$CC" "${cflags[@]}" -Isrc tests/test_loader_bounds.c -o out/loader-bounds-test
+    out/loader-bounds-test
+    # Patch builder and code patches (scripts/patches.py, scripts/cave.py and its modules).
+    for suite in test_patches test_patch_guard test_code_patches test_cloth test_cloth_time test_air_drag \
+            test_effect_time test_foliage_time test_crash_guards; do
+        PYTHONPATH=tests "${PYTHON:-python3}" -m unittest "$suite"
+    done
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_mac_menu.c -o out/mac-menu-test
     out/mac-menu-test
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_exit_menu.c -o out/exit-menu-test
