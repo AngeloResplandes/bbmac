@@ -24,6 +24,9 @@ FPS_PRESETS={'30':[],'60':['60 FPS++'],'90':['90 FPS++','Sprint Fix (High FPS)']
 FIXES=['Larger Frame Heaps','More Render Commands','NPC Talk Crash Fix','Laurence Cutscene Hang Fix',
        'Black Clear Colour']
 # Effects in 1/60 s steps (effect_time.py) only matter above 60 FPS: the other presets keep the PS4 stepping.
+# The code patches (code_patch_writes), in the order they run and append to names.
+CODE_PATCH_NAMES=('Steady cloth time','Steady cloth','Plant sway time','Jumps as at 30 FPS',
+                  'Effects in 1/60 s steps','Crash guards')
 EFFECT_TIME_PRESETS=('Uncap FPS++','90 FPS++')
 # Upscaler presets (bbport.ini "preset", the in-game menu): output / render size ratio. The game
 # then renders at 1920x1080 / ratio and the port's temporal upscaler restores the output size.
@@ -463,7 +466,7 @@ def code_patch_writes(elf, names, settings, audit):
     """The port's own code patches (Supermedo/bloodborne_pc), each checked against the 1.09
     bytes it replaces and skipped with a log line otherwise. Order matters: cloth.py reads
     cloth_time.py's steady time. Switches: BB_CLOTH_TIME,
-    BB_STEADY_CLOTH, BB_FOLIAGE_TIME, BB_AIR_DRAG, BB_EFFECT_TIME (=0 turns each off)."""
+    BB_STEADY_CLOTH, BB_FOLIAGE_TIME, BB_AIR_DRAG, BB_EFFECT_TIME, BB_CRASH_GUARDS (=0 turns each off)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cave
     writes = []
@@ -498,6 +501,9 @@ def code_patch_writes(elf, names, settings, audit):
         import effect_time
         # It replaces Uncap FPS++'s own bytes in the effect update (0x1F77CEC..0x1F77D10, 0x1F77D48) on purpose.
         add('Effects in 1/60 s steps', effect_time, overrides=('Uncap FPS++',), measured='Uncap FPS++' in names)
+    if os.environ.get('BB_CRASH_GUARDS') != '0':
+        import crash_guards
+        add('Crash guards', crash_guards)
     return writes
 
 

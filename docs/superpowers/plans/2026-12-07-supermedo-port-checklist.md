@@ -87,3 +87,10 @@ Conferir:
       patch o balanço acompanha o frame rate.
 - [ ] `fps=60` (`60 FPS++`) não lista `Effects in 1/60 s steps`.
 - [ ] Registrar os resultados (e as comparações) em `docs/FINDINGS.md`.
+
+## Task 1.5
+
+Guarda de crash "Crash guards" (`BB_CRASH_GUARDS=0` desliga). Ela só age quando chega um evento online sem os
+dados dele; numa sessão normal não há nada para ver, então não existe passo no jogo.
+
+- [ ] Em qualquer lançamento, a linha `Patches:` do log lista `Crash guards`, sem linha `skipped` nem de conflito.

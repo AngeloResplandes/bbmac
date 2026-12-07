@@ -52,17 +52,19 @@ class CaveTest(unittest.TestCase):
 
 class CodePatchWiringTest(unittest.TestCase):
     def all_modules_writes(self):
-        import air_drag, cloth, cloth_time, effect_time, foliage_time
+        import air_drag, cloth, cloth_time, crash_guards, effect_time, foliage_time
         return [(cloth_time, cloth_time.code_writes()), (cloth, cloth.code_writes()),
                 (foliage_time, foliage_time.code_writes()), (air_drag, air_drag.code_writes()),
                 (effect_time, effect_time.code_writes(measured=True)),
-                (effect_time, effect_time.code_writes(measured=False))]
+                (effect_time, effect_time.code_writes(measured=False)),
+                (crash_guards, crash_guards.code_writes())]
 
     def test_all_code_patch_writes_are_disjoint(self):
         for measured in (True, False):
-            import air_drag, cloth, cloth_time, effect_time, foliage_time
+            import air_drag, cloth, cloth_time, crash_guards, effect_time, foliage_time
             writes = (cloth_time.code_writes() + cloth.code_writes() + foliage_time.code_writes() +
-                      air_drag.code_writes() + effect_time.code_writes(measured=measured))
+                      air_drag.code_writes() + effect_time.code_writes(measured=measured) +
+                      crash_guards.code_writes())
             spans = sorted((at, at + len(data)) for at, data in writes)
             for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
                 self.assertLessEqual(a1, b0, f'{a0:#x}..{a1:#x} overlaps {b0:#x}..{b1:#x}')
@@ -74,6 +76,7 @@ class CodePatchWiringTest(unittest.TestCase):
         import air_drag
         import cloth
         import cloth_time
+        import crash_guards
         import effect_time
         import foliage_time
         self.assertLessEqual(cave.CAVE, cloth_time.CAVE)
@@ -87,8 +90,9 @@ class CodePatchWiringTest(unittest.TestCase):
                'cloth': [(cloth.CAVE, cloth.CODE_END)],
                'foliage_time': [(foliage_time.CAVE, foliage_time.CAVE_END)],
                'air_drag': [(air_drag.CAVE, air_drag.CAVE_END)],
-               'effect_time': [(effect_time.CAVE, effect_time.CAVE_END)]}
-        for name in ('foliage_time', 'air_drag', 'effect_time'):
+               'effect_time': [(effect_time.CAVE, effect_time.CAVE_END)],
+               'crash_guards': [(crash_guards.CAVE, crash_guards.CAVE_END)]}
+        for name in ('foliage_time', 'air_drag', 'effect_time', 'crash_guards'):
             for lo, hi in own[name]:
                 self.assertLessEqual(cave.CAVE, lo, name)
                 self.assertLessEqual(hi, cave.CAVE_END, name)
@@ -100,7 +104,8 @@ class CodePatchWiringTest(unittest.TestCase):
                  (foliage_time.STORE, len(foliage_time.STORE_BYTES)), (foliage_time.KEPT, len(foliage_time.KEPT_BYTES)),
                  (air_drag.SITE, len(air_drag.SITE_BYTES)),
                  (effect_time.SITE, effect_time.SITE_END - effect_time.SITE),
-                 (effect_time.BRANCH, effect_time.CALL - effect_time.BRANCH)]
+                 (effect_time.BRANCH, effect_time.CALL - effect_time.BRANCH),
+                 (crash_guards.EVENT_CASE, len(crash_guards.EVENT_CASE_BYTES))]
         caves = [(cave.CAVE, cave.CAVE_END)]
         data = [(cloth.STATE, cloth.STATE + 16), (cloth_time.STEADY, cloth_time.STEADY + 8)]
         sites = [(at, at + size) for at, size in sites]
@@ -159,6 +164,8 @@ def stub_image():
         image[0x1F77CEA:0x1F77D10] = bytes.fromhex(
             '7524488d3d76369c02488d15c3369c02488d0de0349c02beb100000031c0e8a3d81300498b07')
         image[0x1F77D48:0x1F77D52] = bytes.fromhex('7508c5fa10051e149b02')
+        # crash_guards: EVENT_CASE
+        image[0x1EB3DE8:0x1EB3DF3] = bytes.fromhex('4983ec80488dbd60ffffff')
         _STUB_IMAGE = bytes(image)
     return _STUB_IMAGE
 
@@ -171,7 +178,7 @@ def stub_eboot(code_end=None, image=None):
 class CodePatchWritesTest(unittest.TestCase):
     def run_writes(self, elf=None, settings=None, env=None, names=None, audit=None):
         env = {'BB_CLOTH_TIME': '', 'BB_STEADY_CLOTH': '', 'BB_FOLIAGE_TIME': '', 'BB_AIR_DRAG': '',
-               'BB_EFFECT_TIME': '', **(env or {})}
+               'BB_EFFECT_TIME': '', 'BB_CRASH_GUARDS': '', **(env or {})}
         names, stderr = list(names or []), io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(stderr), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -180,35 +187,47 @@ class CodePatchWritesTest(unittest.TestCase):
 
     def test_default_applies_all_in_order(self):
         writes, names, log = self.run_writes()
-        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS'])
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS',
+                                 'Crash guards'])
         self.assertTrue(writes)
+        self.assertEqual(log, '')
+
+    def test_code_patch_names_document_the_order(self):
+        # With a fast preset in names, effect time is included: every patch runs, in CODE_PATCH_NAMES order.
+        writes, names, log = self.run_writes(names=['Uncap FPS++'])
+        self.assertEqual(names, ['Uncap FPS++'] + list(patches.CODE_PATCH_NAMES))
         self.assertEqual(log, '')
 
     def test_steady_cloth_switches_drop_only_cloth(self):
         for settings, env in (({'steady_cloth': '0'}, None), ({}, {'BB_STEADY_CLOTH': '0'})):
             writes, names, _ = self.run_writes(settings=settings, env=env)
-            self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS'])
+            self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS', 'Crash guards'])
             self.assertTrue(writes)
 
     def test_cloth_time_off_drops_only_the_cloth_pair(self):
         _, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0'})
-        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS'])
+        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS', 'Crash guards'])
 
     def test_foliage_time_off(self):
         _, names, _ = self.run_writes(env={'BB_FOLIAGE_TIME': '0'})
-        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS'])
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS', 'Crash guards'])
 
     def test_air_drag_off(self):
         _, names, _ = self.run_writes(env={'BB_AIR_DRAG': '0'})
-        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time'])
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Crash guards'])
+
+    def test_crash_guards_off(self):
+        writes, names, _ = self.run_writes(env={'BB_CRASH_GUARDS': '0'})
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS'])
+        self.assertTrue(writes)
 
     def test_all_switches_off_gives_nothing(self):
         writes, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0', 'BB_FOLIAGE_TIME': '0', 'BB_AIR_DRAG': '0',
-                                                'BB_EFFECT_TIME': '0'}, names=['Uncap FPS++'])
+                                                'BB_EFFECT_TIME': '0', 'BB_CRASH_GUARDS': '0'}, names=['Uncap FPS++'])
         self.assertEqual((writes, names), ([], ['Uncap FPS++']))
 
     def test_effect_time_follows_the_fast_presets(self):
-        full = ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS', 'Effects in 1/60 s steps']
+        full = list(patches.CODE_PATCH_NAMES)
         for preset in ('Uncap FPS++', '90 FPS++'):
             writes, names, log = self.run_writes(names=[preset, 'Sprint Fix (High FPS)'])
             self.assertEqual(names, [preset, 'Sprint Fix (High FPS)'] + full)
@@ -235,7 +254,7 @@ class CodePatchWritesTest(unittest.TestCase):
     def test_effect_time_off(self):
         _, names, _ = self.run_writes(names=['90 FPS++'], env={'BB_EFFECT_TIME': '0'})
         self.assertEqual(names, ['90 FPS++', 'Steady cloth time', 'Steady cloth', 'Plant sway time',
-                                 'Jumps as at 30 FPS'])
+                                 'Jumps as at 30 FPS', 'Crash guards'])
 
     def test_effect_time_is_measured_only_with_uncap(self):
         import effect_time
@@ -251,7 +270,7 @@ class CodePatchWritesTest(unittest.TestCase):
         at = elf.index(bytes.fromhex('c5fa114588'))
         elf[at] ^= 0xFF
         writes, names, log = self.run_writes(elf=bytes(elf))
-        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS'])
+        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS', 'Crash guards'])
         self.assertIn('Patches: Steady cloth time: unexpected code', log)
         self.assertIn('steady cloth time skipped', log)
 
@@ -259,13 +278,17 @@ class CodePatchWritesTest(unittest.TestCase):
         elf = bytearray(stub_eboot())
         elf[elf.index(bytes.fromhex('c4c27918850c010000'))] ^= 0xFF
         writes, names, log = self.run_writes(elf=bytes(elf))
-        self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS'])
+        self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS', 'Crash guards'])
         self.assertIn('steady cloth skipped', log)
 
     def test_wrong_bytes_skip_each_new_patch_alone(self):
         for original, label, expected in (
-                ('c5f8298590feffff', 'plant sway time', ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS']),
-                ('c5f85905de09ec02', 'jumps as at 30 fps', ['Steady cloth time', 'Steady cloth', 'Plant sway time'])):
+                ('c5f8298590feffff', 'plant sway time',
+                 ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS', 'Crash guards']),
+                ('c5f85905de09ec02', 'jumps as at 30 fps',
+                 ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Crash guards']),
+                ('4983ec80488dbd60ffffff', 'crash guards',
+                 ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS'])):
             elf = bytearray(stub_eboot())
             elf[elf.index(bytes.fromhex(original))] ^= 0xFF
             _, names, log = self.run_writes(elf=bytes(elf))
