@@ -255,7 +255,8 @@ static int open_for_commit(const char *path,const char *source,int flags,int mod
     int host=e ? -1 : open(t,hf&~(O_CREAT|O_EXCL|O_TRUNC));
     if (host<0) {
         if (!e) e=errno;
-        unlink(t); free(t); free(c);
+        if (out>=0) unlink(t); /* only a temp this call created; EEXIST on every attempt means it is not ours */
+        free(t); free(c);
         return -e;
     }
     *commit=c; *temp=t;

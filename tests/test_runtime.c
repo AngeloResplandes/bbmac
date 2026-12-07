@@ -406,14 +406,14 @@ static void test_save_commit_on_close(void) {
     char dir[] = "/tmp/bb-save-XXXXXX";
     make_dir(dir);
     char file[256]; snprintf(file, sizeof(file), "%s/userdata0010", dir);
-    put(file, "old");
+    put(file, "old!");
     assert(runtime_file_mount("/savedata0", dir) == 0);
     int64_t fd = runtime_file_open("/savedata0/userdata0010", FBSD_WRCT, 0644);
     assert(fd >= 0);
     assert(runtime_file_write((int)fd, "new", 3) == 3);
     char seen[8];
     slurp(file, seen, sizeof(seen));
-    assert(!strcmp(seen, "old"));          /* still the old save while it is being written */
+    assert(!strcmp(seen, "old!"));         /* still the old save while it is being written */
     char st[120]; int64_t size;
     assert(runtime_file_stat("/savedata0/userdata0010", st) == 0);
     memcpy(&size, st + 72, sizeof(size)); /* FreeBSD stat: st_size */
