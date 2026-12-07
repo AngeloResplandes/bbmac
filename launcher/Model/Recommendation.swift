@@ -135,3 +135,26 @@ extension BenchmarkSummary {
     /// The throughput pass's average FPS (1920 × 1080 native, uncapped), when it finished.
     var throughputFPS: Double? { passes.first { $0.pass == .throughput && $0.ok }?.frames?.averageFPS }
 }
+
+extension BenchmarkSummary {
+    /// Run on the same chip, GPU core count and memory.
+    func ran(on mac: MacHardware) -> Bool {
+        system.chip == mac.chip && system.gpuCores == mac.gpuCores && system.memoryGB == mac.memoryGB
+    }
+}
+
+extension Recommendation {
+    /// The newest run in `folder` (~/Library/Logs/Bloodborne/Benchmarks: one folder per run, named by
+    /// date) made on this Mac, with a finished throughput pass and no extra BB_ variables (A/B runs).
+    static func latestBenchmark(in folder: URL, for mac: MacHardware) -> BenchmarkSummary? {
+        let runs = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted(by: >)
+        for run in runs {
+            let url = folder.appendingPathComponent(run).appendingPathComponent("summary.json")
+            guard let data = try? Data(contentsOf: url),
+                  let summary = try? JSONDecoder().decode(BenchmarkSummary.self, from: data),
+                  summary.ran(on: mac), summary.extra == nil, summary.throughputFPS != nil else { continue }
+            return summary
+        }
+        return nil
+    }
+}

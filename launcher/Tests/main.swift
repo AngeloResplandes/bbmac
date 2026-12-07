@@ -1159,6 +1159,49 @@ do {
     check(m5.changes(from: mine).isEmpty, "no changes after apply")
 }
 
+// Recommendation: the newest benchmark run on this Mac replaces the estimate.
+do {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent("launcher-rec-\(getpid())")
+    try? fm.removeItem(at: folder)
+    let m5 = MacHardware(chip: "Apple M5", gpuCores: 8, memoryGB: 16)
+    func run(_ date: String, chip: String, cores: Int, fps: Double?, extra: [String: String]? = nil) {
+        func info() -> BenchmarkSystemInfo {
+            BenchmarkSystemInfo(model: "Mac17,1", chip: chip, performanceCores: 4, efficiencyCores: 6, gpuCores: cores,
+                                memoryGB: 16, macOS: "27.2", macOSBuild: "27C1", appVersion: "0.5.17", appBuild: "0.5.17",
+                                commit: nil, display: "2560x1664 @ 60 Hz", power: "AC power", lowPowerMode: false)
+        }
+        var throughput = BenchmarkCSV(text: fps == nil ? "" : "# result=ok\n")
+        // 100 frames of 1000/fps ms: averageFPS == fps.
+        throughput.frames = fps.map { Array(repeating: BenchmarkFrame(frame: 1000 / $0), count: 100) } ?? []
+        let traversal = BenchmarkCSV(text: "# result=ok\nt_ms,frame_ms\n16.7,16.7\n")
+        var summary = BenchmarkSummary(date: date, system: info(),
+                                       passes: [PassSummary(pass: .traversal, csv: traversal, samples: [], exitStatus: 0),
+                                                PassSummary(pass: .throughput, csv: throughput, samples: [], exitStatus: 0)])
+        summary.extra = extra
+        let dir = folder.appendingPathComponent(date)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? summary.json.write(to: dir.appendingPathComponent("summary.json"))
+    }
+    check(Recommendation.latestBenchmark(in: folder, for: m5) == nil, "no Benchmarks folder")
+    run("2026-12-08 20.00.00", chip: "Apple M5", cores: 8, fps: 50)
+    run("2026-12-08 19.00.00", chip: "Apple M5", cores: 8, fps: 30)
+    run("2026-12-09 10.00.00", chip: "Apple M4 Max", cores: 40, fps: 140)
+    run("2026-12-09 11.00.00", chip: "Apple M5", cores: 8, fps: 90, extra: ["BB_SPIRV_PRECISE": "vertex"])
+    run("2026-12-09 12.00.00", chip: "Apple M5", cores: 8, fps: nil)
+    try? fm.createDirectory(at: folder.appendingPathComponent("2026-12-10 09.00.00"), withIntermediateDirectories: true)
+    let latest = Recommendation.latestBenchmark(in: folder, for: m5)
+    check(latest?.date == "2026-12-08 20.00.00", "newest complete run on this Mac, no A/B: \(latest?.date ?? "none")")
+    check(latest.map { abs(($0.throughputFPS ?? 0) - 50) < 0.001 } == true, "its throughput FPS")
+    check(latest?.ran(on: m5) == true && latest?.ran(on: MacHardware(chip: "Apple M5", gpuCores: 10, memoryGB: 16)) == false,
+          "same chip, cores and memory")
+    let measured = Recommendation.profile(for: m5, display: nil, benchmark: latest)
+    check(measured.output == PixelSize(1920, 1080) && measured.upscaler == .metalfx && measured.preset == 1 && measured.frameCap == .fps60,
+          "measured 50 FPS: 1080p MetalFX Quality, got \(measured.summary)")
+    check(measured.basis == .measured(date: "2026-12-08 20.00.00"), "basis: measured")
+    try? fm.removeItem(at: folder)
+}
+
 if failures > 0 {
     print("FAIL: launcher model, \(failures) failed")
     exit(1)
