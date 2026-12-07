@@ -457,6 +457,33 @@ def compile_external(selected, segments, audit=None):
     return writes
 
 
+def code_patch_writes(elf, names, settings, audit):
+    """The port's own code patches (Supermedo/bloodborne_pc), each checked against the 1.09
+    bytes it replaces and skipped with a log line otherwise. Order matters: cloth.py reads
+    cloth_time.py's steady time."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import cave
+    writes = []
+    def image(start, end):
+        return eboot_bytes(elf, start, end)
+    def add(label, module, **kwargs):
+        try:
+            module.check_original(image)
+            writes.extend(audit.add(label, module.code_writes(**kwargs)))
+            names.append(label)
+            return True
+        except ValueError as error:
+            print(f'Patches: {error}; {label.lower()} skipped')
+            return False
+    cave.check_segments(eboot_segments(elf))
+    import cloth_time
+    steady = os.environ.get('BB_CLOTH_TIME') != '0' and add('Steady cloth time', cloth_time)
+    if steady and settings.get('steady_cloth', '1') != '0' and os.environ.get('BB_STEADY_CLOTH') != '0':
+        import cloth
+        add('Steady cloth', cloth)
+    return writes
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--patches-dir',type=Path,help='third-party patch XML files (shadPS4 format)')
@@ -532,6 +559,8 @@ def main():
             writes+=compile_patches(a.xml,[heap],a.app_version,segments,audit)
             names.append(heap)
         print(f'Patches: scene {size[0]}x{size[1]}; UI {ui[0]}x{ui[1]}')
+    if os.environ.get('BB_CODE_PATCHES') != '0':
+        writes += code_patch_writes((a.out/'eboot.elf').read_bytes(), names, read_settings(a.settings), audit)
     if a.patches_dir:
         # After built-ins. Different bytes require an explicit Overrides entry;
         # equal writes and a patch's own ordered rewrites remain valid.

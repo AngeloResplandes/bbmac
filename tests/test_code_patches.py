@@ -46,5 +46,37 @@ class CaveTest(unittest.TestCase):
         self.assertEqual(patches.eboot_bytes(elf, 0x1001, 0x1005), b'\x22\x33\x00\x00')
 
 
+class CodePatchWiringTest(unittest.TestCase):
+    def test_cloth_writes_stay_in_their_caves_and_do_not_overlap(self):
+        import cloth
+        import cloth_time
+        writes = cloth_time.code_writes() + cloth.code_writes()
+        spans = sorted((at, at + len(data)) for at, data in writes)
+        for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+            self.assertLessEqual(a1, b0, f'{a0:#x}..{a1:#x} overlaps {b0:#x}..{b1:#x}')
+
+    def test_code_patch_writes_is_wired(self):
+        self.assertTrue(callable(patches.code_patch_writes))
+
+    def test_cloth_writes_avoid_mac_runtime_hooks(self):
+        # Mirrors hooks[] and the timed-wait call in src/runtime_hooks.c: (offset, size, name).
+        # runtime_patch_conflict refuses a patch set that changes these bytes.
+        protected = [
+            (0xebb960, 17, "main thread's GPU setup"),
+            (0x2199af0, 16, 'GXRenderThread frame'),
+            (0x219d220, 17, 'GXRenderThread task'),
+            (0x28fe7c0, 20, "main thread's frame on the render context"),
+            (0x2198fd0, 20, 'render frame flip'),
+            (0xe453b0, 14, 'linear heap allocate'),
+            (0x2483ec1 - 0x400000, 5, 'timed condition wait call'),
+        ]
+        import cloth
+        import cloth_time
+        for at, data in cloth_time.code_writes() + cloth.code_writes():
+            for offset, size, name in protected:
+                self.assertFalse(at < offset + size and offset < at + len(data),
+                                 f'write {at:#x}+{len(data)} overlaps hook {name} at {offset:#x}')
+
+
 if __name__ == '__main__':
     unittest.main()

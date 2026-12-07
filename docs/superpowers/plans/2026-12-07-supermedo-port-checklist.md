@@ -24,3 +24,26 @@ Conferir:
       diferentes). Se falharem, aplicar o Larger Frame Heaps só quando o heap maior estiver desligado e registrar
       em `docs/MACOS_BACKLOG.md`.
 - [ ] `BB_FIXES=0` no lançamento: a linha `Patches:` não lista mais as cinco correções.
+
+## Task 1.3
+
+Tempo estável do cloth ("Steady cloth time") e "Cloth as on PS4" ("Steady cloth") são aplicados em todo
+lançamento, a menos que desligados. O frame rate sem limite precisa ser conferido no jogo.
+
+Configurar `out/macdata/bbport.ini` com `fps_cap=120` e `game_timing=variable`. Rodar (scratch data, nunca os saves
+reais de `~/Library/Application Support/Bloodborne`):
+
+```bash
+BB_DATA_DIR=$PWD/out/macdata BB_GAME_DIR=$GAME bash run.sh 2>&1 | tee out/cloth.log
+```
+
+Conferir:
+
+- [ ] A linha `Patches: FPS preset ...` lista `Steady cloth time` e `Steady cloth`, e não há linha `skipped` nem
+      de conflito de patch.
+- [ ] Ficar 2 minutos parado no Hunter's Dream olhando a capa do personagem: a capa cai como a 30 FPS e não dá
+      "chutes" nos engasgos.
+- [ ] Repetir com `BB_CLOTH_TIME=0 BB_STEADY_CLOTH=0` no lançamento e comparar: sem os patches a capa deve
+      balançar de forma diferente (mais rápida/nervosa) e chutar nos engasgos.
+- [ ] `BB_STEADY_CLOTH=0` (ou `steady_cloth=0` no bbport.ini) tira só `Steady cloth`; `BB_CODE_PATCHES=0` tira os dois.
+- [ ] Registrar o resultado (e a comparação) em `docs/FINDINGS.md`.
