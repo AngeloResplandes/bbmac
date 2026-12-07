@@ -63,9 +63,9 @@ _Static_assert(sizeof(VirtualQueryInfo)==72,"PS4 virtual query info layout");
 _Static_assert(sizeof(BatchEntry)==32,"PS4 batch map entry layout");
 
 /* Region table lock. Nested reads are counted per thread.
- * The game's own arguments and results (pointers it passes in) are read before the lock and
- * written after it: such a page may be GPU-tracked, and its write faults into bbgpu-host's relay,
- * whose draw recording looks regions up here for every draw (a freeze while the game mapped). */
+ * The game's own arguments and results are read before the lock and written after it: a guest write
+ * to a GPU-tracked page faults and waits on the cross-process relay to bbgpu-host (src/gpu_process.c),
+ * so the lock must not be held across it. Keeping the critical section short helps too. */
 static HostRwlock lock=HOST_RWLOCK_INIT;
 static __thread unsigned exclusive_depth, shared_depth;
 static uint64_t table_generation;
@@ -635,29 +635,36 @@ static ABI int32_t direct_memory_type(uint64_t phys, int *type, void **start, vo
     read_unlock();
     return ACCESS;
 }
+#define BATCH_CHUNK 64
 static ABI int32_t batch_map2(BatchEntry *entries, int count, int *processed, int flags) {
     if (!entries || count<0) return INVALID;
-    BatchEntry *copy=malloc((size_t)(count ? count : 1)*sizeof(*copy));
-    if (!copy) return NO_MEMORY;
-    memcpy(copy,entries,(size_t)count*sizeof(*copy));
+    BatchEntry chunk[BATCH_CHUNK];
     int32_t result=0; int done=0;
-    write_lock();
-    for (; done<count; ++done) {
-        BatchEntry *e=&copy[done];
-        switch (e->operation) {
-        case 0: result=map_direct_locked(&e->start,e->length,(uint8_t)e->prot,flags,(int64_t)e->offset,0); break;
-        case 1: result=unmap_locked((uintptr_t)e->start,e->length); break;
-        case 2: result=protect_locked((uintptr_t)e->start,e->length,(uint8_t)e->prot,-1); break;
-        case 3: result=map_flexible_locked(&e->start,e->length,(uint8_t)e->prot,flags); break;
-        case 4: result=protect_locked((uintptr_t)e->start,e->length,(uint8_t)e->prot,e->type); break;
-        default: result=INVALID;
+    while (done<count && !result) {
+        const int n=count-done<BATCH_CHUNK ? count-done : BATCH_CHUNK;
+        memcpy(chunk,entries+done,(size_t)n*sizeof(*chunk)); /* guest read, no lock held */
+        int i=0;
+        write_lock();
+        for (; i<n; ++i) {
+            BatchEntry *e=&chunk[i];
+            switch (e->operation) {
+            case 0: result=map_direct_locked(&e->start,e->length,(uint8_t)e->prot,flags,(int64_t)e->offset,0); break;
+            case 1: result=unmap_locked((uintptr_t)e->start,e->length); break;
+            case 2: result=protect_locked((uintptr_t)e->start,e->length,(uint8_t)e->prot,-1); break;
+            case 3: result=map_flexible_locked(&e->start,e->length,(uint8_t)e->prot,flags); break;
+            case 4: result=protect_locked((uintptr_t)e->start,e->length,(uint8_t)e->prot,e->type); break;
+            default: result=INVALID;
+            }
+            if (result) break;
         }
-        if (result) break;
+        write_unlock();
+        flush_hooks();
+        /* Only placed entries (ops 0 and 3) get start written back, as before: unlike the PC, which
+         * writes every completed entry, this can't fault on a page an earlier op unmapped or protected. */
+        for (int k=0; k<i; ++k)
+            if (chunk[k].operation==0 || chunk[k].operation==3) entries[done+k].start=chunk[k].start;
+        done+=i;
     }
-    write_unlock();
-    flush_hooks();
-    for (int i=0; i<done; ++i) entries[i].start=copy[i].start;
-    free(copy);
     if (processed) *processed=done;
     return result;
 }
@@ -681,6 +688,10 @@ uintptr_t runtime_memory_resolve(const char *name) {
     if (!strcmp(name, "L-Q3LEjIbgA#p#J")) return (uintptr_t)direct_map;
     if (!strcmp(name, "MBuItvba6z8#p#J")) return (uintptr_t)direct_release;
     if (!strcmp(name, "cQke9UuBQOk#p#J")) return (uintptr_t)direct_unmap;
+#ifdef BB_TEST_HOOKS
+    /* BatchMap2 has no import NID; the placing (non-MAP_FIXED) path is only reachable from tests. */
+    if (!strcmp(name, "test:BatchMap2")) return (uintptr_t)batch_map2;
+#endif
     return RUNTIME_LOOKUP(exports,name);
 }
 /* Host-owned memory the guest can see (image, stacks, trampolines) lives in

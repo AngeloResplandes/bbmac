@@ -250,6 +250,7 @@ static void memory_results(void) {
     const uint64_t length=16384;
     int64_t a=-1;
     assert(alloc(0,536870912,length,0,3,&a)==0);
+    assert(a>=0 && !(a%16384) && (uint64_t)a+length<=GET(uint64_t (ABI *)(void),"pO96TwzOm5E#p#J")());
     void *x=NULL;
     assert(map(&x,length,3,0,a,0)==0 && x);
     QueryInfo info; memset(&info,0xee,sizeof(info));
@@ -266,7 +267,7 @@ static void memory_results(void) {
     assert((uint32_t)type_of((uint64_t)a+length*4,&type,&start,&end)==0x8002000d);
     uint32_t prot=0xff; start=end=NULL;
     assert(protection_of((char *)x+4096,&start,&end,&prot)==0);
-    assert(prot==3 && start<=x && end>=(void *)((char *)x+length));
+    assert(prot==3 && start==x && end==(void *)((char *)x+length));
     void *f=NULL;
     assert(flexible(&f,length,3,0)==0 && f);
     memset(&info,0xee,sizeof(info));
@@ -277,6 +278,95 @@ static void memory_results(void) {
     assert(query(r,0,&info,sizeof(info))==0 && info.start==(uintptr_t)r && !strcmp(info.name,"reserved"));
     assert((uint32_t)flexible(NULL,length,3,0)==0x80020016 && (uint32_t)map(NULL,length,3,0,a,0)==0x80020016);
     assert(unmap(r,length)==0 && unmap(f,length)==0 && unmap(x,length)==0 && release(a,length)==0);
+}
+/* sceKernelBatchMap (NID 2SKEx6bSq-4#p#J) forwards to batch_map2 with MAP_FIXED; the placing path
+ * (start=NULL, no MAP_FIXED) is reached through the BB_TEST_HOOKS-only name "test:BatchMap2". */
+typedef struct { void *start; uint64_t offset, length; int8_t prot, type; int16_t reserved; int32_t operation; } TestBatch;
+typedef int32_t (ABI *Batch2)(TestBatch *, int, int *, int);
+typedef int32_t (ABI *Batch)(TestBatch *, int, int *);
+static void batch_map(void) {
+    Batch2 batch2=GET(Batch2,"test:BatchMap2");
+    Batch fixed=GET(Batch,"2SKEx6bSq-4#p#J");
+    Allocate alloc=GET(Allocate,"rTXw65xmLIA#p#J");
+    Release release=GET(Release,"MBuItvba6z8#p#J");
+    typedef struct { uintptr_t start, end; uint64_t offset; int32_t protection, memory_type; uint32_t flags; char name[32]; } QueryInfo;
+    typedef int32_t (ABI *Query)(const void *, int, QueryInfo *, uint64_t);
+    typedef int32_t (ABI *Flexible)(void **, uint64_t, int, int);
+    Query query=GET(Query,"rVjRvHJ0X6c#p#J");
+    Flexible flexible=GET(Flexible,"IWIBBdTHit4#p#J");
+    assert(batch2 && fixed && sizeof(TestBatch)==32);
+    const uint64_t length=16384; const uint32_t invalid=0x80020016;
+    int64_t a=-1;
+    assert(alloc(0,536870912,length,0,3,&a)==0);
+    /* (a) direct (op 0) + flexible (op 3), start=NULL, no MAP_FIXED: placed address is written back */
+    TestBatch e[4]; memset(e,0,sizeof(e));
+    e[0]=(TestBatch){NULL,(uint64_t)a,length,3,3,0,0};
+    e[1]=(TestBatch){NULL,0,length,3,0,0,3};
+    int processed=-1;
+    assert(batch2(e,2,&processed,0)==0 && processed==2);
+    assert(e[0].start && e[1].start && e[0].start!=e[1].start);
+    *(uint64_t *)e[0].start=UINT64_C(0x1122334455667788);
+    *(uint64_t *)e[1].start=UINT64_C(0x99aabbccddeeff00);
+    QueryInfo info;
+    assert(query(e[0].start,0,&info,sizeof(info))==0 && info.start==(uintptr_t)e[0].start && !strcmp(info.name,"direct"));
+    assert(query(e[1].start,0,&info,sizeof(info))==0 && info.start==(uintptr_t)e[1].start && !strcmp(info.name,"flexible"));
+    /* (b) unmap (op 1) works and its entry is not rewritten: the array sits on the page it unmaps,
+     * so a write back (as the PC does for every completed entry) would fault. */
+    void *page=NULL; assert(flexible(&page,length,3,0)==0 && page);
+    TestBatch *self=page;
+    *self=(TestBatch){page,0,length,0,0,0,1};
+    processed=-1;
+    assert(batch2(self,1,&processed,0)==0 && processed==1);
+    assert((uint32_t)query(page,0,&info,sizeof(info))==0x8002000d);
+    /* ordinary array: op 1 on both mappings, entries compared whole before and after */
+    e[2]=e[0]; e[2].operation=1; e[2].prot=0x55; e[2].offset=0x1234; e[2].reserved=0x6a6a;
+    e[3]=e[1]; e[3].operation=1; e[3].length=length; e[3].type=0x33;
+    TestBatch before[2]; memcpy(before,e+2,sizeof(before));
+    processed=-1;
+    assert(batch2(e+2,2,&processed,0)==0 && processed==2);
+    assert(!memcmp(before,e+2,sizeof(before)));
+    assert((uint32_t)query(e[0].start,0,&info,sizeof(info))==0x8002000d);
+    assert((uint32_t)query(e[1].start,0,&info,sizeof(info))==0x8002000d);
+    /* (c) an invalid op stops the batch; later entries are untouched */
+    TestBatch c[4];
+    c[0]=(TestBatch){NULL,0,length,3,0,0,3};
+    c[1]=(TestBatch){NULL,(uint64_t)a,length,3,3,0,0};
+    c[2]=(TestBatch){(void *)0x1111,0x2222,0x3333,0x44,0x55,0x6666,9};
+    c[3]=(TestBatch){NULL,0,length,3,0,0,3};
+    TestBatch bad[2]; memcpy(bad,c+2,sizeof(bad));
+    processed=-1;
+    assert((uint32_t)batch2(c,4,&processed,0)==invalid && processed==2);
+    assert(c[0].start && c[1].start && !memcmp(bad,c+2,sizeof(bad)));
+    assert(query(c[0].start,0,&info,sizeof(info))==0 && query(c[1].start,0,&info,sizeof(info))==0);
+    /* ops 2 (protect) and 4 (protect with type) complete and are not written back either */
+    TestBatch p[2]={{c[0].start,0,length,1,0,0,2},{c[1].start,0,length,1,3,0,4}};
+    TestBatch pb[2]; memcpy(pb,p,sizeof(pb));
+    assert(batch2(p,2,&processed,0)==0 && processed==2 && !memcmp(pb,p,sizeof(pb)));
+    assert(query(c[0].start,0,&info,sizeof(info))==0 && info.protection==1);
+    TestBatch u[2]={{c[0].start,0,length,0,0,0,1},{c[1].start,0,length,0,0,0,1}};
+    assert(batch2(u,2,&processed,0)==0 && processed==2);
+    /* multi-chunk: 130 flexible maps, bad op at 100 (second chunk); fixed-address entry points keep start */
+    enum { N=130, BAD=100 };
+    TestBatch *many=calloc(N,sizeof(*many));
+    for (int i=0;i<N;++i) many[i]=(TestBatch){NULL,0,length,3,0,0,3};
+    many[BAD].operation=9;
+    processed=-1;
+    assert((uint32_t)batch2(many,N,&processed,0)==invalid && processed==BAD);
+    for (int i=0;i<BAD;++i) assert(many[i].start);
+    for (int i=BAD;i<N;++i) assert(!many[i].start);
+    for (int i=0;i<BAD;++i) *(uint32_t *)many[i].start=(uint32_t)i;
+    for (int i=0;i<BAD;++i) many[i].operation=1;
+    processed=-1;
+    assert(fixed(many,BAD,&processed)==0 && processed==BAD); /* sceKernelBatchMap: MAP_FIXED unmap */
+    for (int i=0;i<BAD;++i) assert((uint32_t)query(many[i].start,0,&info,sizeof(info))==0x8002000d);
+    /* MAP_FIXED through the real NID: start=NULL is rejected and nothing is written */
+    TestBatch f={NULL,0,length,3,0,0,3};
+    processed=-1;
+    assert((uint32_t)fixed(&f,1,&processed)==invalid && processed==0 && !f.start);
+    assert((uint32_t)batch2(NULL,1,&processed,0)==invalid && (uint32_t)batch2(&f,-1,&processed,0)==invalid);
+    processed=-1; assert(batch2(&f,0,&processed,0)==0 && processed==0);
+    free(many);
+    assert(release(a,length)==0);
 }
 static void memory_primitives(void) {
     typedef void *(ABI *Set)(void *,int,size_t);
@@ -601,7 +691,7 @@ int main(int argc,char **argv) {
     if (argc>1 && !strcmp(argv[1],"--rwlock-lifecycle")) { rw_lifecycle(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--rwlock-concurrency")) { rw_concurrency(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--rwlock-timeouts")) { rw_timeouts(); return 0; }
-    libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_results(); memory_primitives();
+    libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_results(); batch_map(); memory_primitives();
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
     test_save_commit_on_close(); test_save_stale_temp_removed_on_mount(); test_save_open_unmapped();
     test_save_failed_write_keeps_old(); test_save_close_without_write(); test_save_cleanup_spares_open_and_symlinks();
