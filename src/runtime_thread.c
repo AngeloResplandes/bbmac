@@ -305,7 +305,9 @@ static void set_host_name(const char *name) {
  * itself (pthread_set_qos_class_self_np only affects its caller). */
 static void apply_host_qos(const GuestThread *t) {
 #ifdef __APPLE__
-    if (t->attr.prio>0 && t->attr.prio<=320)
+    static int enabled=-1; /* BB_THREAD_QOS=0 turns this off (for A/B runs) */
+    if (enabled<0) { const char *e=getenv("BB_THREAD_QOS"); enabled=!(e && !strcmp(e,"0")); }
+    if (enabled && t->attr.prio>0 && t->attr.prio<=320)
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
 #else
     (void)t;

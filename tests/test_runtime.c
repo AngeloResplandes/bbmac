@@ -669,7 +669,9 @@ static void test_nonsave_write_has_no_temp(void) {
 
 /* AudioOut 7.1 -> stereo fold (src/runtime_audio.c, BB_TEST_HOOKS). SDL's own matrix would put
  * the fronts at ~0.21; the game's mix lives there, so ours keeps them at unity. */
-extern void runtime_audio_downmix_for_test(const float in[8], float *out, int n);
+extern uint64_t runtime_audio_downmix_for_test(const float in[8], float *out, int n);
+extern float runtime_audio_passthrough_for_test(float v, float gain);
+extern int runtime_audio_lead_frames_for_test(int game_frames, int period_frames, int ms);
 static int near_f(float a,float b) { return fabsf(a-b)<1e-4f; }
 static void test_audio_downmix(void) {
     float out[8];
@@ -701,6 +703,21 @@ static void test_audio_downmix(void) {
     /* 5.1 keeps C and LFE as their own channels. */
     runtime_audio_downmix_for_test(center,out,6);
     assert(out[2]==1.f && out[0]==0.f);
+    /* NaN folds to silence (not a rail, not poison for the other channels) and is counted. */
+    const float nan_in[8]={NAN,0.25f,0,0,0,0,0,0};
+    assert(runtime_audio_downmix_for_test(nan_in,out,2)==1);
+    assert(out[0]==0.f && near_f(out[1],0.25f));
+    assert(runtime_audio_downmix_for_test(fronts,out,2)==0);
+    /* Pass-through: a hard clamp, not a soft clip that collapses 1.001 to ~0.001. */
+    assert(runtime_audio_passthrough_for_test(1.001f,1.f)==1.f);
+    assert(runtime_audio_passthrough_for_test(-3.f,1.f)==-1.f);
+    assert(near_f(runtime_audio_passthrough_for_test(0.5f,0.6f),0.3f));
+    assert(runtime_audio_passthrough_for_test(NAN,0.6f)==0.f);
+    /* SDL lead: unset = two game buffers (the old Mac value); 80 ms opts in to at least 3840 frames. */
+    assert(runtime_audio_lead_frames_for_test(512,1024,0)==1024);
+    assert(runtime_audio_lead_frames_for_test(512,1024,80)>=3840);
+    assert(runtime_audio_lead_frames_for_test(512,2048,80)==8192); /* 4 periods wins */
+    assert(runtime_audio_lead_frames_for_test(512,1024,200)==9600);
 }
 
 int main(int argc,char **argv) {

@@ -3,10 +3,10 @@
  * reads 256-frame slots out of its mixer's 512-frame ring, and returning in
  * bursts (whenever the device pulls a quantum) lets it overtake the mixer and
  * play stale halves - a click every 10.7 ms. The lowest SDL queue level of
- * each window is steered to about four device periods (and at least 80 ms:
- * a late mix on a busy CPU empties anything shorter), with ±3% cadence
- * corrections that also absorb device clock drift. Silence is only for a real
- * hole: one device quantum, never a whole lead. Without an audio device
+ * each window is steered to two game buffers (about 10.7 ms, the Mac default;
+ * BB_AUDIO_LEAD_MS=<ms> opts in to a longer lead, see queue_lead_frames), with
+ * ±3% cadence corrections that also absorb device clock drift. Silence is only
+ * for a real hole: one device quantum, never a whole lead. Without an audio device
  * (headless runs, BB_AUDIO=none) ports only follow the clock. */
 #define _GNU_SOURCE
 #include "runtime.h"
@@ -43,7 +43,7 @@ typedef struct {
     int stats;
     uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns; /* BB_AUDIO_STATS */
     unsigned stat_starved, stat_buffers; int stat_min_queued;
-    uint64_t stat_samples, stat_nonfinite;
+    uint64_t stat_samples, stat_nonfinite, stat_clipped; /* clipped: samples at +-1 after the clamp, per stats window */
     double stat_energy;
     float stat_peak;
     unsigned stat_put_failures;
@@ -59,22 +59,18 @@ static uint64_t g_audio_underruns=0;
 static int device_channels; /* >0 playback channels, <0 query failed */
 static int device_period_frames; /* device chunk, in 48 kHz frames; 0 if unknown */
 static float master_gain=1.f; /* BB_AUDIO_GAIN */
+static int lead_ms; /* BB_AUDIO_LEAD_MS: opt-in longer SDL lead; 0 = Mac default */
 
 uint64_t runtime_audio_get_underruns(void) { return g_audio_underruns; }
 
 static uint64_t now_ns(void) { return host_monotonic_ns(); }
 static void sleep_until(uint64_t deadline) { host_sleep_until_ns(deadline); }
 
-static inline float soft_clip(float x) {
-    if (x > 1.0f) return 1.0f - 1.0f / (1.0f + (x - 1.0f));
-    if (x < -1.0f) return -1.0f + 1.0f / (1.0f + (-x - 1.0f));
-    return x;
-}
-
 /* SDL's 7.1->stereo matrix multiplies the front pair by ~0.21 so a full 8ch
  * sum stays at 1. The game's mix lives in the fronts, so a stereo Mac sounds
  * about 13 dB quieter than everything else. Fold here, fronts at unity. */
-static float sat(float v) { return v>1.f ? 1.f : v<-1.f ? -1.f : v; }
+/* Hard clamp, as on the PC (no soft clip). NaN becomes silence, never a rail. */
+static float sat(float v) { return v!=v ? 0.f : v>1.f ? 1.f : v<-1.f ? -1.f : v; }
 static float take(const void *data, int is_float, size_t index, float gain) {
     if (is_float) { float v; memcpy(&v,(const char *)data+index*4,4); return v*gain; }
     int16_t s; memcpy(&s,(const char *)data+index*2,2); return (s/32768.f)*gain;
@@ -85,7 +81,12 @@ static void put(void *dst, int is_float, size_t index, float v) {
     int16_t s=(int16_t)(v*32767.f); memcpy((char *)dst+index*2,&s,2);
 }
 /* `in` is PS4 order (L R C LFE SL SR BL BR); `out` gets n device channels. */
-static void fold8(const float in[8], float *out, int n) {
+static void fold8(const float in_raw[8], float *out, int n, uint64_t *nonfinite) {
+    float in[8];
+    for (int i=0;i<8;++i) {
+        in[i]=in_raw[i];
+        if (!isfinite(in[i])) { if (nonfinite) ++*nonfinite; if (in[i]!=in[i]) in[i]=0.f; }
+    }
     memset(out,0,(size_t)n*sizeof(float));
     const float L=in[0], R=in[1], C=in[2], LFE=in[3], SL=in[4], SR=in[5], BL=in[6], BR=in[7];
     const float k=0.70710678f;
@@ -103,14 +104,34 @@ static void fold8(const float in[8], float *out, int n) {
     }
     for (int i=0;i<n;++i) out[i]=sat(out[i]);
 }
+/* SDL queue lead, in 48 kHz frames. Default: two game buffers (10.7 ms at 512),
+ * the Mac's long-standing value. With BB_AUDIO_LEAD_MS=<ms> (ms>0): the larger
+ * of that many ms, four device periods and four game buffers, at most 200 ms.
+ * The longer lead is opt-in until an A/B shows the default underruns. */
+static int queue_lead_frames(int game_frames, int period_frames, int ms) {
+    if (ms<=0) return 2*game_frames;
+    int frames=ms*48;
+    if (period_frames>0 && frames<period_frames*4) frames=period_frames*4;
+    if (frames<game_frames*4) frames=game_frames*4;
+    if (frames>9600) frames=9600;
+    return frames;
+}
 #ifdef BB_TEST_HOOKS
 /* Compiled only into tests/test_runtime.c. */
-void runtime_audio_downmix_for_test(const float in[8], float *out, int n) { fold8(in,out,n); }
+uint64_t runtime_audio_downmix_for_test(const float in[8], float *out, int n) {
+    uint64_t nonfinite=0; fold8(in,out,n,&nonfinite); return nonfinite;
+}
+float runtime_audio_passthrough_for_test(float v, float gain) { return sat(v*gain); }
+int runtime_audio_lead_frames_for_test(int game_frames, int period_frames, int ms) {
+    return queue_lead_frames(game_frames,period_frames,ms);
+}
 #endif
 static void audio_levels(void) {
     if (device_channels) return;
     const char *env=getenv("BB_AUDIO_GAIN");
     if (env && env[0]) { char *end=NULL; float g=strtof(env,&end); if (end!=env && g>0.f && g<=8.f) master_gain=g; }
+    env=getenv("BB_AUDIO_LEAD_MS");
+    if (env && env[0]) { int ms=atoi(env); if (ms>0 && ms<=200) lead_ms=ms; }
     SDL_AudioSpec spec;
     int frames=0;
     if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,&frames) && spec.channels>=1 && spec.channels<=8) {
@@ -118,20 +139,15 @@ static void audio_levels(void) {
         if (frames>0 && frames<=16384 && spec.freq>0)
             device_period_frames=(int)((int64_t)frames*48000/spec.freq);
     } else device_channels=-1;
-    printf("Runtime: audio device %d ch, period %d frames (%.1f ms), gain %.2f\n",
+    printf("Runtime: audio device %d ch, period %d frames (%.1f ms), gain %.2f, lead %s\n",
            device_channels>0 ? device_channels : 0, device_period_frames,
-           device_period_frames*1000.0/48000.0, master_gain);
+           device_period_frames*1000.0/48000.0, master_gain, lead_ms ? "BB_AUDIO_LEAD_MS" : "default (2 buffers)");
 }
-/* Bytes of queued PCM to stay ahead of the device: four device periods, at
- * least 80 ms and four game buffers, at most 200 ms. */
+/* Bytes of queued PCM to stay ahead of the device (see queue_lead_frames). */
 static int queue_low_bytes(const Port *p) {
     int bpf=p->out_channels*p->sample_bytes;
     if (bpf<1) bpf=1;
-    int frames=device_period_frames>0 ? device_period_frames*4 : 0;
-    if (frames<3840) frames=3840;
-    if (frames<p->frames*4) frames=p->frames*4;
-    if (frames>9600) frames=9600;
-    return frames*bpf;
+    return queue_lead_frames(p->frames,device_period_frames,lead_ms)*bpf;
 }
 static void put_silence(SDL_AudioStream *stream, int bytes) {
     static const unsigned char silence[2048*8*4];
@@ -227,7 +243,7 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
     const char *dump=getenv("BB_AUDIO_DUMP");
     if (dump) {
         char path[4096];
-        snprintf(path,sizeof(path),"%s.port%d.%dch.%s",dump,id,p->channels,p->is_float ? "f32" : "s16");
+        snprintf(path,sizeof(path),"%s.port%d.%dch.%s",dump,id,p->out_channels,p->is_float ? "f32" : "s16");
         p->dump=fopen(path,"wb");
     }
     ++ports_opened;
@@ -264,7 +280,7 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
     size_t bytes=(size_t)p->frames*(size_t)p->out_channels*(size_t)p->sample_bytes; /* what goes to SDL */
     uint64_t period=(uint64_t)p->frames*1000000000u/48000u;
     if (data) {
-        /* Per-channel volume, then soft-knee saturation to prevent harsh clipping.
+        /* Per-channel volume, then a hard clamp (as on the PC).
          * When the device has fewer channels than the port, fold here with the
          * fronts at unity; otherwise map PS4 8ch (L R C LFE SL SR BL BR) to SDL 7.1. */
         unsigned char converted[2048*8*4];
@@ -277,12 +293,13 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
                     float gain=(float)p->volume[guest]/VOLUME_0DB*master_gain;
                     in[s]=take(data,p->is_float,f*(size_t)p->channels+(size_t)guest,gain);
                 }
-                fold8(in,out,p->out_channels);
+                fold8(in,out,p->out_channels,p->stats ? &p->stat_nonfinite : NULL);
                 for (int c=0;c<p->out_channels;++c) {
                     put(converted,p->is_float,f*(size_t)p->out_channels+(size_t)c,out[c]);
                     if (p->stats) {
                         ++p->stat_samples;
                         float magnitude=fabsf(out[c]);
+                        if (magnitude>=1.f) ++p->stat_clipped;
                         if (magnitude>p->stat_peak) p->stat_peak=magnitude;
                         p->stat_energy+=(double)out[c]*(double)out[c];
                     }
@@ -298,24 +315,24 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
                 if (p->is_float) {
                     float v; memcpy(&v,(const char *)data+from*4,4);
                     v*=gain;
-                    v=soft_clip(v);
+                    if (p->stats && !isfinite(v)) ++p->stat_nonfinite;
+                    v=sat(v);
                     if (p->stats) {
                         ++p->stat_samples;
-                        if (!isfinite(v)) ++p->stat_nonfinite;
-                        else {
-                            float magnitude=fabsf(v);
-                            if (magnitude>p->stat_peak) p->stat_peak=magnitude;
-                            p->stat_energy+=(double)v*(double)v;
-                        }
+                        float magnitude=fabsf(v);
+                        if (magnitude>=1.f) ++p->stat_clipped;
+                        if (magnitude>p->stat_peak) p->stat_peak=magnitude;
+                        p->stat_energy+=(double)v*(double)v;
                     }
                     memcpy(converted+to*4,&v,4);
                 } else {
                     int16_t v; memcpy(&v,(const char *)data+from*2,2);
                     float fv=((float)v/32768.0f)*gain;
-                    fv=soft_clip(fv);
+                    fv=sat(fv);
                     if (p->stats) {
                         ++p->stat_samples;
                         float magnitude=fabsf(fv);
+                        if (magnitude>=1.f) ++p->stat_clipped;
                         if (magnitude>p->stat_peak) p->stat_peak=magnitude;
                         p->stat_energy+=(double)fv*(double)fv;
                     }
@@ -352,6 +369,8 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
                 if (bpf>1) fill-=fill%bpf;
                 if (fill>0) put_silence(p->stream,fill);
                 p->primed=1;
+                queued=SDL_GetAudioStreamQueued(p->stream); /* the first window sees the primed level */
+                if (queued<0) queued=0;
             } else if (queued<(int)bytes) {
                 /* A hole: the device is about to run dry. One device quantum of
                    silence, not the whole lead (that would mute for 80 ms). */
@@ -362,8 +381,6 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
                 if (fill>low-queued) fill=low-queued;
                 if (bpf>1) fill-=fill%bpf;
                 if (fill>0) put_silence(p->stream,fill);
-            }
-            if (!p->primed || queued<(int)bytes) {
                 queued=SDL_GetAudioStreamQueued(p->stream);
                 if (queued<0) queued=0;
             }
@@ -387,12 +404,13 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
             else if (now-p->stat_last_ns>p->stat_max_gap_ns) p->stat_max_gap_ns=now-p->stat_last_ns;
             p->stat_last_ns=now; ++p->stat_buffers;
             if (now-p->stat_start_ns>=5000000000u) {
-                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, min queued %d bytes, starved %u; peak %.6f rms %.6f, nonfinite %llu/%llu, output failures %u\n",
+                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, min queued %d bytes, starved %u, underruns %llu, clipped %llu; peak %.6f rms %.6f, nonfinite %llu/%llu, output failures %u\n",
                        (int)(p-ports),p->stat_buffers,(unsigned)(5u*48000u/(unsigned)p->frames),p->stat_max_gap_ns/1e6,
-                       p->stat_min_queued,p->stat_starved,p->stat_peak,
+                       p->stat_min_queued,p->stat_starved,(unsigned long long)g_audio_underruns,
+                       (unsigned long long)p->stat_clipped,p->stat_peak,
                        p->stat_samples ? sqrt(p->stat_energy/(double)p->stat_samples) : 0.0,
                        (unsigned long long)p->stat_nonfinite,(unsigned long long)p->stat_samples,p->stat_put_failures);
-                p->stat_samples=p->stat_nonfinite=0; p->stat_energy=0; p->stat_peak=0; p->stat_put_failures=0;
+                p->stat_samples=p->stat_nonfinite=p->stat_clipped=0; p->stat_energy=0; p->stat_peak=0; p->stat_put_failures=0;
                 p->stat_start_ns=now; p->stat_max_gap_ns=0; p->stat_starved=0; p->stat_buffers=0; p->stat_min_queued=1<<30;
             }
         }

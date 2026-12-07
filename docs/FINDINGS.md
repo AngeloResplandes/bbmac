@@ -2757,3 +2757,17 @@ Machine: Apple M5, 16 GB, macOS 27.2.1. Dependencies rebuilt from scratch (x86-6
   checklist (`docs/superpowers/plans/2026-12-07-supermedo-port-checklist.md`, Phase 0). 16 GB is the
   memory class of the open "FPS sinks over long sessions" and first-cutscene reports, so watch memory
   in the benchmark as well as frame times.
+
+### 2026-12 Supermedo port: stereo level (Task 2.3)
+
+Step 1 analysis (by reading SDL3, no listening yet). `SDL_Convert71ToStereo` puts the fronts at 0.2119 and the
+center at 0.1503 so a full 8-channel sum stays below 1. The game's mix lives in the fronts, so the old effective
+front gain on a stereo Mac was 0.6 x 0.212 = about 0.127. The AudioOut fold (PC d41e3da, ported) puts the fronts
+at 1.0: about +17.9 dB. LFE goes from about 0.04 to 0.5. Center and surrounds fold at 0.7071. The fold ends in a
+hard clamp, so loud scenes can clip: `BB_AUDIO_STATS=1` now prints `clipped` (samples at +-1 after the clamp, per
+5 s window) and `underruns` (cumulative) on the `Audio stats port N` line.
+
+The SDL lead stays at the Mac default (two game buffers, about 10.7 ms). PC 52d4c75's longer lead (at least 80 ms
+or 4 device periods; CoreAudio reports about 1024 frames, so about 85 ms) is opt-in with `BB_AUDIO_LEAD_MS=<ms>`
+pending an A/B on a busy Mac: it adds about 75 ms of latency for every player and was never measured here. The
+FMOD QoS boost can be switched off with `BB_THREAD_QOS=0` for the same A/B. Results go here once measured.

@@ -135,15 +135,27 @@ da rwlock de regiões e escrevem os resultados depois de soltá-la. Use o diret�
 ## Task 2.3
 
 O áudio de 8 canais agora é rebaixado pelo próprio AudioOut para o número de canais do dispositivo (frentes em ganho
-unitário; o SDL as multiplicava por ~0,21, uns 13 dB a menos), a fila do SDL mantém pelo menos 80 ms à frente e as
-threads de mix do FMOD (prioridade PS4 1 a 320) ganham `QOS_CLASS_USER_INTERACTIVE`. Use o diretório de dados de teste
-(`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+unitário; o SDL as multiplicava por ~0,21, uns 13 dB a menos) e as threads de mix do FMOD (prioridade PS4 1 a 320)
+ganham `QOS_CLASS_USER_INTERACTIVE`. A fila do SDL continua no padrão do Mac (2 buffers do jogo); uma fila mais
+longa é opcional com `BB_AUDIO_LEAD_MS=<ms>` (por exemplo 80). `BB_THREAD_QOS=0` desliga o QoS. Use o diretório de
+dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+Com `BB_AUDIO_STATS=1`, cada linha `Audio stats port N` (a cada 5 s) traz `underruns` (acumulado), `clipped`
+(amostras em +-1 depois do clamp, por janela de 5 s), `starved` (por janela), `max gap` e `peak`.
 
 - [ ] Saída estéreo (alto-falantes do MacBook), com `BB_AUDIO_STATS=1`: o pico do diálogo fica perto de 0 dBFS
-      (`peak` próximo de 1.0 nas linhas `Audio stats port N`), sem clipping audível. O log tem
-      `Runtime: audio device 2 ch, period ... gain 1.00` e `audio port N opened (... 8 ch -> 2 ch ...)`.
-- [ ] Jogar 10 minutos com `BB_AUDIO_TRACE=1` e o Mac ocupado (um vídeo tocando ao lado do jogo): nenhum underrun no
-      resumo de saída (`runtime_audio_get_underruns` = 0) e nenhum estalo audível.
+      (`peak` próximo de 1.0), sem clipping audível. Compare o `clipped` em cenas altas: se subir muito, teste
+      `BB_AUDIO_GAIN=0.5`. O log tem `Runtime: audio device 2 ch, period ... gain 1.00` e
+      `audio port N opened (... 8 ch -> 2 ch ...)`.
+- [ ] A/B de latência e underruns: 10 minutos com um vídeo tocando ao lado do jogo e `BB_AUDIO_STATS=1`, quatro
+      rodadas: (a) padrão; (b) `BB_AUDIO_LEAD_MS=80`; (c) padrão com `BB_THREAD_QOS=0`; (d) `BB_AUDIO_LEAD_MS=80`
+      com `BB_THREAD_QOS=0`. Em cada uma anote o último `underruns`, o maior `max gap` e a soma de `starved` no
+      docs/FINDINGS.md (seção "Supermedo port: stereo level"). Só mude o padrão da fila se o padrão (a) tiver
+      underruns; senão a fila longa continua opcional.
+- [ ] Conferir no `game.log` as linhas `is host thread ... prio N`: só as threads do FMOD (mixer, stream, file)
+      aparecem com prio <= 320; as demais ficam no padrão 700.
 - [ ] Comparar com `BB_AUDIO_GAIN` sem definir (ganho 1.00) e com `BB_AUDIO_GAIN=0.5`: o segundo fica 6 dB mais baixo,
-      e o primeiro soa tão alto quanto outros apps do Mac no mesmo volume do sistema.
-- [ ] Com saída de 8 canais (ou 5.1) o caminho antigo continua igual: `audio port N opened (... 8 ch -> 8 ch ...)`.
+      e o primeiro soa tão alto quanto outros apps do Mac no mesmo volume do sistema (ouça o diálogo perto de
+      0 dBFS em estéreo e compare o `clipped`).
+- [ ] Com saída de 8 canais (ou 5.1) o caminho antigo continua igual: `audio port N opened (... 8 ch -> 8 ch ...)`
+      (nível padrão inalterado, fator 0,60; o clamp agora é duro em vez do soft clip antigo).
