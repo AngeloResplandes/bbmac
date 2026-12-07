@@ -1110,3 +1110,8 @@ Each item: what was done for now, what the refinement is, and where it lives.
   signing and notarisation (needs a paid Apple developer account; the game process needs the
   executable-memory entitlement under the hardened runtime); an app icon we may ship (the game's
   own icon cannot be bundled).
+
+- **Recommended settings, effects** (2026-12-07): the recommendation only sets resolution, upscaler,
+  quality and cap (docs/DESIGN_RECOMMENDED_SETTINGS.md). Measure each effect's GPU cost (SSAO, DOF,
+  motion blur, dynamic shadows) with the benchmark on a base chip, then let the lowest profiles turn
+  the expensive ones off. Also: calibrate the generation factors on an M1/M2/M3 base and Pro.

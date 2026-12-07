@@ -310,3 +310,11 @@ Rode do checkout (`bash scripts/macos/make_app.sh` ou `Bloodborne.command`) ou g
 - [ ] Luneta (Monocular): o mouse gira a vista da luneta, mais devagar.
 - [ ] Cutscene e tela de carregamento com o mouse se movendo: nada de câmera torta nem crash.
 - [ ] Jogar 15 minutos com a câmera direta, sem `Crash:` no log.
+
+## Fase 6: configurações recomendadas
+
+- [ ] Primeira execução com `out/macdata-rec` vazio: o `bbport.ini` recebe o perfil e o `launch.conf` recebe `BB_HARDWARE` (plano, Task 5, Step 5).
+- [ ] "Recommended Settings…" lista as mudanças e Apply as grava (Task 5, Step 6).
+- [ ] `BB_HARDWARE` de outro Mac: aparece a folha "This Mac Is Different"; "Keep My Settings" não pergunta de novo.
+- [ ] Calibração no M5 (Task 7): FPS medido × 2,0736 comparado com a estimativa de 30,24, registrado no FINDINGS.
+- [ ] Jogar 10 minutos com o perfil recomendado: FPS segura o limite nas ruas de Yharnam Central (anote o mínimo).
