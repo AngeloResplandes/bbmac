@@ -299,15 +299,24 @@ static void set_host_name(const char *name) {
 }
 
 
-/* PS4: a smaller priority number is higher. FMOD's mixer, stream and file
- * threads sit at 256-265; everything else is the default 700. Boost only that
- * band so a late mix does not empty the audio queue. Called from the thread
- * itself (pthread_set_qos_class_self_np only affects its caller). */
+/* PS4: a smaller priority number is higher. FMOD's threads ("FMOD AudioOut", mixer, stream,
+ * file, nonblocking) sit at 256-265, but so do the game's EzWorkPool_Type* job workers (256),
+ * so the band alone is not FMOD. Only threads named "FMOD..." in that band get
+ * QOS_CLASS_USER_INTERACTIVE, so a late mix does not empty the audio queue without moving the
+ * job workers ahead of bb:DrawRec, the GPU host or the main thread. The PC (52d4c75) boosts the
+ * whole band; the Mac keeps to FMOD. */
+int runtime_thread_qos_boosted(const char *name,int prio) {
+    return name && !strncmp(name,"FMOD",4) && prio>0 && prio<=320;
+}
+
+/* Called from the thread itself (pthread_set_qos_class_self_np only affects its caller): at
+ * start (the name comes from scePthreadCreate), and on a rename or priority change of the
+ * current thread. A boost is never taken back. BB_THREAD_QOS=0 turns it off (for A/B runs). */
 static void apply_host_qos(const GuestThread *t) {
 #ifdef __APPLE__
-    static int enabled=-1; /* BB_THREAD_QOS=0 turns this off (for A/B runs) */
+    static int enabled=-1;
     if (enabled<0) { const char *e=getenv("BB_THREAD_QOS"); enabled=!(e && !strcmp(e,"0")); }
-    if (enabled && t->attr.prio>0 && t->attr.prio<=320)
+    if (enabled && runtime_thread_qos_boosted(t->name,t->attr.prio))
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
 #else
     (void)t;
@@ -427,7 +436,7 @@ static ABI int32_t thread_rename(GuestThread *t,const char *name) {
     if (!find_thread(t)) return ERR(3);
     if (!name) return ERR(22);
     snprintf(t->name,sizeof(t->name),"%s",name);
-    if (t==current) set_host_name(t->name);
+    if (t==current) { set_host_name(t->name); apply_host_qos(t); }
     return 0;
 }
 static ABI int32_t thread_equal(GuestThread *a,GuestThread *b) { return a==b; }

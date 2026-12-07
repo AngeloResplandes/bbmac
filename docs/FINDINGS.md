@@ -2798,3 +2798,8 @@ The SDL lead stays at the Mac default (two game buffers, about 10.7 ms). PC 52d4
 or 4 device periods; CoreAudio reports about 1024 frames, so about 85 ms) is opt-in with `BB_AUDIO_LEAD_MS=<ms>`
 pending an A/B on a busy Mac: it adds about 75 ms of latency for every player and was never measured here. The
 FMOD QoS boost can be switched off with `BB_THREAD_QOS=0` for the same A/B. Results go here once measured.
+
+The QoS boost is narrower than PC 52d4c75, which boosts every thread at PS4 priority 1-320. A session log
+(2026-12-06) shows the game's seven `EzWorkPool_Type*` job workers at 256, in the same band as FMOD (256-265), so
+the Mac boosts only threads whose name starts with `FMOD` (`runtime_thread_qos_boosted`, checked at thread start
+and on a rename). The job workers keep the default QoS and don't move ahead of `bb:DrawRec` or the GPU host.

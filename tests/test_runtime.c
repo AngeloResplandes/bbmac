@@ -720,6 +720,21 @@ static void test_audio_downmix(void) {
     assert(runtime_audio_lead_frames_for_test(512,1024,200)==9600);
 }
 
+extern int runtime_thread_qos_boosted(const char *name,int prio);
+/* The QoS boost is for FMOD's threads only: the game's job workers share the 256 band. */
+static void test_thread_qos_rule(void) {
+    assert(runtime_thread_qos_boosted("FMOD mixer thread",256));
+    assert(runtime_thread_qos_boosted("FMOD stream thread",265));
+    assert(runtime_thread_qos_boosted("FMOD AudioOut",1));
+    assert(runtime_thread_qos_boosted("FMOD file thread",320));
+    assert(!runtime_thread_qos_boosted("EzWorkPool_Type0",256));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",321));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",700));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",0));
+    assert(!runtime_thread_qos_boosted("",256));
+    assert(!runtime_thread_qos_boosted(NULL,256));
+}
+
 int main(int argc,char **argv) {
     runtime_start(0); assert(runtime_resolve("bzQExy189ZI#q#q",0)==0);
     runtime_start(1);
@@ -749,7 +764,7 @@ int main(int argc,char **argv) {
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
     test_save_commit_on_close(); test_save_stale_temp_removed_on_mount(); test_save_open_unmapped();
     test_save_failed_write_keeps_old(); test_save_close_without_write(); test_save_cleanup_spares_open_and_symlinks();
-    test_nonsave_write_has_no_temp(); test_audio_downmix();
+    test_nonsave_write_has_no_temp(); test_audio_downmix(); test_thread_qos_rule();
     puts("PASS: callback lifecycle, guard ABI, mutex errors, shared direct memory, memory primitives, low allocator, resolver scope, save folder");
     return 0;
 }
