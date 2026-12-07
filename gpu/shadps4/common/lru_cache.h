@@ -55,6 +55,9 @@ public:
 
     template <typename Func>
     void ForEachItemBelow(TickType tick, Func&& func) {
+        // Correction (fa2834e's message says otherwise): the texture cache's two walk callbacks
+        // already began with `if (num_deletions == 0 || ++visited > 256) return true;`, so this
+        // detection changes no eviction. Only the early stop now takes effect (a CPU saving).
         static constexpr bool RETURNS_BOOL =
             std::is_same_v<std::invoke_result_t<Func, ObjectType>, bool>;
         Item* iterator = first_item;

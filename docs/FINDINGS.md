@@ -2759,6 +2759,32 @@ Machine: Apple M5, 16 GB, macOS 27.2.1. Dependencies rebuilt from scratch (x86-6
   in the benchmark as well as frame times.
 - Task 2.4 (DLC): not verified in game (the user's dump is GOTY).
 
+### Texture cache (Task 3.1): pending measurement
+
+Seven texture-cache fixes ported from Supermedo/bloodborne_pc (`.superpowers/sdd/task-3.1-report.md`). Nothing
+here is measured yet; the A/B is pending, per the Task 3.1 checklist.
+
+- Hashing changed with PC 136a72d: a mip is hashed only for an image the GPU writes or may write, a small mip
+  (<= 64 KB), or a GpuModified-not-GpuDirty one, and only in mapped memory. Net effect: GPU-dirty mips <= 64 KB
+  are newly hashed; streamed textures > 64 KB are no longer hashed (a saving on the GPU thread).
+- Collection changed with PC 4009083 (Mac 9bcd74c): the pressure and critical marks count only where evicting at
+  most half of the textures can relieve them. It is opt-in on the Mac, `BbToggle::GcRelievable` (bit 56 of
+  `BB_TOGGLE_FILE`, decimal 72057594037927936): the check compares guest sizes (`image_bytes`) with Metal's
+  allocated size, which includes upscaler/proxy textures and staging, so at 4K MetalFX on 16 GB the excess over
+  the critical mark may never be "relievable" and only the 20 s idle rule would remain (issue #19 area). Default:
+  every mark counts, as before 9bcd74c. The marks and idle evictions are logged either way.
+- b0d4557's 9 MB image (tiled R32F at 0x7069fd0000, compute shader 0x3d5ebf4e, 2026-10-18) is still not hashed:
+  it is GPU-dirty, not GPU-modified, > 64 KB, and written through a storage buffer so `usage.storage` is not set.
+  `BB_LOG_UPLOAD_MB` now prints `hash on/off` (mips hashed / not, storage, render target) on the refresh line.
+- Stale mip hashes: with `track` false, `mip_hashes[m]` keeps its last value (not 0). It is compared only when the
+  image is GpuModified and not GpuDirty, and then it is hashed, so this is correct.
+- lru_cache.h clarification: the fa2834e message and the task report say the `invoke_result_t` fix "activates
+  the 256-visit cap and texture memory may settle higher". That is wrong. Both walk callbacks already began with
+  `if (num_deletions == 0 || ++visited > 256) return true;`, so evictions are unchanged; the only effect is that
+  a walk now stops early (a CPU saving).
+- Pending: the A/B (benchmark vs the baseline; b0d4557 scene with `BB_LOG_UPLOAD_MB=5 BB_FRAME_STATS=1`; two
+  20-minute 4K MetalFX runs, default vs bit 56) per the checklist. Record the runs here.
+
 ### 2026-12 Supermedo port: stereo level (Task 2.3)
 
 Step 1 analysis (by reading SDL3, no listening yet). `SDL_Convert71ToStereo` puts the fronts at 0.2119 and the

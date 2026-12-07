@@ -178,7 +178,8 @@ add-on, com o nome do rótulo, p. ex. `SPEXPANSIONDLC03`) e em `<data>/user/addc
 Sete correções do texture cache vindas do PC (`5ad7b47` a `4009083`): imagens escritas pela GPU deixam de ser
 cobertas por memória velha do jogo, imagens que nunca mudam de endereço (SlotVector estável), views limitadas à
 imagem, hash só de memória mapeada, e o coletor só conta as marcas de pressão/crítica quando evictar texturas
-consegue aliviá-las (`BbToggle::GcRelievable`, bit 56 no `BB_TOGGLE_FILE`, volta à regra antiga). Use o diretório
+consegue aliviá-las (`BbToggle::GcRelievable`, bit 56 no `BB_TOGGLE_FILE`; opt-in até ser medido num Mac de 16 GB:
+por padrão toda marca conta, como antes). Use o diretório
 de dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
 
 - [ ] Criar um personagem novo: o preview da criação de personagem aparece certo e continua certo depois do
@@ -198,7 +199,8 @@ de dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application
         evicted since the last report (textures T MiB)`. Esperado: aparecem ao sair de uma área (texturas sem
         uso há `BB_GC_IDLE_SECONDS`, 20 s), em rajadas, e somem quando você fica parado numa área. Centenas por
         minuto o tempo todo é o sintoma que o PC corrigiu: anote e compare com a regra antiga: escreva
-        `72057594037927936` (bit 56, `GcRelievable`) no arquivo de `BB_TOGGLE_FILE`.
+        `72057594037927936` (bit 56, `GcRelievable`) no arquivo de `BB_TOGGLE_FILE` (ver abaixo: é isso que liga
+        a regra nova).
       - sob pressão: `Texture cache: memory pressure, X of Y MiB (critical Z): N images evicted, M written back
         since the last report; K old GPU-written tiled images kept (S MiB)`. Esperado: raro num Mac de 16 GB;
         se aparecer, X deve cair para baixo de Y em poucos relatórios e o `kept` não deve crescer sem parar.
@@ -207,3 +209,15 @@ de dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application
 - [ ] Benchmark A/B contra a linha de base da Task 0.1 (mesmos ajustes): o FPS médio fica dentro de ±2% e o
       1% low não piora. Anote no docs/FINDINGS.md (seção "Supermedo port: texture cache") o FPS, o 1% low e
       a memória do `bbgpu-host` no fim do percurso, junto com o número de linhas `idle images evicted` da sessão.
+- [ ] (a) Cena do `b0d4557` (FINDINGS 2026-10-18: textura R32F tiled em `0x7069fd0000`, escrita pelo compute shader
+      `0x3d5ebf4e`): rode com `BB_LOG_UPLOAD_MB=5 BB_FRAME_STATS=1`. A linha `Image refresh 0x7069fd0000 ...`
+      deve terminar com `hash off` para essa imagem. Compare a mediana de `t_refresh` nos quadros lentos com
+      0,2 ms (o valor depois do `b0d4557`). Anote no FINDINGS ("Texture cache (Task 3.1)").
+- [ ] (b) Como este Mac tem 16 GB: rode 4K MetalFX por 20 minutos duas vezes, uma com os toggles padrão e outra
+      com o bit 56 ligado. Observe se o `collector usage` (linhas `GPU memory: ...`) passa da marca crítica e não
+      volta a descer. Anote as duas rodadas no FINDINGS. Como ligar o bit 56: o `BB_TOGGLE_FILE` é um arquivo com
+      um único número decimal (lido com `%llu` a cada 250 ms, vale com o jogo rodando). O bit 56 vale
+      `72057594037927936`; some esse valor ao que já estiver no arquivo (sem outros bits, o arquivo contém só
+      esse número): `echo 72057594037927936 > out/toggles`. Para voltar ao padrão, `echo 0 > out/toggles`.
+- [ ] (c) Benchmark A/B contra a linha de base (o item "Benchmark A/B" acima; mantenha-o): rode também com o
+      bit 56 ligado e anote a diferença.

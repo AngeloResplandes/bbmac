@@ -843,6 +843,7 @@ void TextureCache::RefreshImage(Image& image) {
     const u32 num_mips = image.info.resources.levels;
     const bool is_gpu_modified = True(image.flags & ImageFlagBits::GpuModified);
     const bool is_gpu_dirty = True(image.flags & ImageFlagBits::GpuDirty);
+    u32 hashed_mips = 0, unhashed_mips = 0; // for the BB_LOG_UPLOAD_MB line
 
     BbStats::image_upload_bytes.fetch_add(image.info.guest_size, std::memory_order_relaxed);
     boost::container::small_vector<vk::BufferImageCopy, 14> image_copies;
@@ -871,6 +872,10 @@ void TextureCache::RefreshImage(Image& image) {
                             image.usage.depth_target) &&
                            Core::Memory::Instance()->ClampRangeSize(VAddr(mip_addr), mip_size) ==
                                mip_size;
+        // When `track` is false mip_hashes[m] keeps its last value (it is not reset to 0). That
+        // is correct: it is compared only when the image is GpuModified and not GpuDirty, and
+        // then `track` is true and the mip is hashed again, so a stale value never decides.
+        (track ? hashed_mips : unhashed_mips)++;
         if (track) {
             const u64 mip_hash = XXH3_64bits(mip_addr, mip_size);
             if (is_gpu_modified && !is_gpu_dirty && image.mip_hashes[m] == mip_hash) {
@@ -913,7 +918,8 @@ void TextureCache::RefreshImage(Image& image) {
         LOG_WARNING(Render_Vulkan,
                     "Image refresh {:#x} size {:#x}: {}x{} format {} layers {} mips {} ({} "
                     "copied), tiled {}, cpu dirty {}, maybe cpu dirty {}, gpu modified {}, gpu "
-                    "dirty {}, region gpu modified {}",
+                    "dirty {}, region gpu modified {}, hash {} ({} mips hashed, {} not; usage "
+                    "storage {} rt {})",
                     image.info.guest_address, image.info.guest_size, image.info.size.width,
                     image.info.size.height, static_cast<u32>(image.info.pixel_format), num_layers,
                     num_mips, image_copies.size(), bool(image.info.props.is_tiled),
@@ -921,7 +927,9 @@ void TextureCache::RefreshImage(Image& image) {
                     True(image.flags & ImageFlagBits::MaybeCpuDirty), is_gpu_modified,
                     is_gpu_dirty,
                     buffer_cache.IsRegionGpuModified(image.info.guest_address,
-                                                     image.info.guest_size));
+                                                     image.info.guest_size),
+                    hashed_mips ? "on" : "off", hashed_mips, unhashed_mips,
+                    bool(image.usage.storage), bool(image.usage.render_target));
     }
 
     const auto [in_buffer, in_offset] =
@@ -1224,9 +1232,14 @@ void TextureCache::GarbageCollectImages() {
     // texture unused for 5 s went and was uploaded again all session: 1200-3000 a minute in the
     // players' logs. The usage here is all of Metal's allocations but the resident buffers, so a
     // small Mac can sit there too. There the idle rule goes on (unused for BB_GC_IDLE_SECONDS).
-    // BbToggle::GcRelievable set: every mark counts, as before.
+    // OPT-IN until measured on a 16 GB Mac: image_bytes counts guest sizes while the usage is
+    // Metal's allocated size (upscaler/proxy textures, staging), so at 4K MetalFX the excess
+    // over the critical mark may never be "relievable" and neither the critical nor the
+    // pressure eviction would run (issue #19: GPU process at Metal's limit). By default every
+    // mark counts, as before 9bcd74c; BbToggle::GcRelievable set (bit 56 of BB_TOGGLE_FILE)
+    // turns this rule on. The marks and idle evictions are logged either way.
     const auto relievable = [&](u64 mark) {
-        return BbToggle::Disabled(BbToggle::GcRelievable) ||
+        return !BbToggle::Disabled(BbToggle::GcRelievable) ||
                total_used_memory - mark < image_bytes / 2;
     };
     const auto configure = [&](bool allow_aggressive) {

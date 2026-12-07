@@ -63,9 +63,10 @@ enum : std::uint64_t {
     // On by default (bit set: off): history of a thin feature this jitter phase missed is kept
     // when nothing moves. Static-camera flicker of railings/window bars p99.9 -45% (2026-10-03).
     TaaKeepNearerHistory = 1ull << 55,
-    /// The texture collector's pressure and critical marks count only where evicting at most
-    /// half of the textures can bring the usage under them (GarbageCollectImages); bit set:
-    /// every mark counts. Bit 59 on Supermedo/bloodborne_pc (UploadHoisting here).
+    /// OPT-IN (bit set: on; unmeasured on 16 GB Macs): the texture collector's pressure and
+    /// critical marks count only where evicting at most half of the textures can bring the
+    /// usage under them (GarbageCollectImages); default: every mark counts, as before 9bcd74c.
+    /// Bit 59 on Supermedo/bloodborne_pc (UploadHoisting here).
     GcRelievable = 1ull << 56,
     SceneMipBias = 1ull << 57, ///< negative LOD bias of G-buffer samplers at reduced scene sizes
     /// Scene textures use BB_ANISO (16) times anisotropic filtering instead of the game's
