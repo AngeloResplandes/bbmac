@@ -14,10 +14,10 @@ family, so here one formula with a calibration constant replaces the tables.
 
 ## The formula
 
-- Capacity (rendered megapixels × FPS): GPU cores × generation factor × 2.1, or measured: the
+- Capacity (rendered megapixels × FPS): GPU cores × generation factor × 5.1, or measured: the
   benchmark's throughput pass (1920 × 1080 native, uncapped) average FPS × 2.0736, from the newest
   run on the same chip, core count and memory without extra BB_ variables.
-- Generation factors (M1 = 1): M2 1.15, M3 1.35, M4 1.5, M5 1.8; newer chips use the newest factor.
+- Generation factors (M1 = 1): M2 1.15, M3 1.35, M4 1.5, M5 3.5 (measured); newer chips use the newest factor.
   Without a core count: base 8, Pro 14, Max 30, Ultra 60.
 - Budget = capacity × 0.85 / cap. For 60 FPS, then 30: the largest render (outputs of the in-game
   list, quality levels Native AA to Performance, at least 480 lines) within the budget; ties go to the
@@ -32,10 +32,17 @@ Effects, controls, full screen, live resolution, field of view, cheats and mods 
 
 ## Calibration
 
-The constants are provisional: 2.1 was anchored on the early M4 Max measurement (1080p native ~62 FPS,
-2026-10-13); current builds stand at ~124 FPS there (game-CPU-limited, docs/FINDINGS.md "Standing
-uncapped at 1080p"), so the estimate is about 2x low for Pro/Max/Ultra chips until recalibrated.
-Recalibration re-anchors 2.1 on a current benchmark; the M5 measurement then checks the generation
-factor. The generation factors come from Apple's published GPU gains. Each measured Mac goes into docs/FINDINGS.md
-("Recommended settings calibration"); adjust `generationFactors` (and the test table in
-`launcher/Tests/main.swift`) when a measured capacity is more than 25% from the estimate.
+Calibrated 2026-12-07 (docs/FINDINGS.md, "Recommended settings calibration"):
+
+- 5.1 is anchored on the M4 Max's GPU time at 1080p native, uncapped (~6.8 ms a frame; its FPS is
+  game-CPU-limited there): 1000 / 6.8 × 2.0736 / (40 × 1.5). The first value, 2.1, came from a
+  2026-10-13 build that ran at half today's speed.
+- M5 (8-core GPU, 16 GB) measured 68.8 FPS at 1080p native, uncapped, GPU-bound (14.1 ms a frame):
+  capacity 142.7, factor 142.7 / (8 × 5.1) = 3.5. It is not a hardware ratio: the M4 Max spends most
+  of its 6.8 ms on a fixed per-frame cost, which the per-pixel model folds into the factors.
+- The cost is not proportional to pixels: on the M5, 720p native took ~9.1 ms against 14.1 ms at
+  1080p, so about 5 ms a frame does not depend on resolution. The model stays per-pixel (simpler,
+  conservative at the M5's recommendation); a fixed + per-pixel model needs data from more Macs.
+- M1-M4 factors (1.0, 1.15, 1.35, 1.5) are still estimates from Apple's published GPU gains. Each
+  newly measured Mac goes into docs/FINDINGS.md; adjust its `generationFactors` entry (and the test
+  table in `launcher/Tests/main.swift`) when its measured capacity is more than 25% from the estimate.

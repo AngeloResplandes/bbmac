@@ -240,20 +240,21 @@ git commit -m "launcher: MacHardware (chip, GPU cores, memory) shared with the b
 - orçamento(limite) = capacidade × 0,85 ÷ limite, em megapixels renderizados.
 - Saídas candidatas são as de `Resolution.outputs` que cabem no teto de memória e na tela. Para 60 FPS e depois para 30, testa as qualidades 0 a 3 de cada saída, ignorando renders com menos de 480 linhas, e fica com o maior render dentro do orçamento (no empate, a saída mais larga). Qualidade 0 significa upscaler desligado; as outras usam MetalFX. Se nada couber, o resultado é 1280×720, MetalFX Quality, 30 FPS, com `belowMinimum`.
 
-Valores esperados (calculados com a fórmula; servem de teste):
+Valores esperados (calculados com a fórmula; servem de teste). Atualizados na calibração de 2026-12-07 (Task 7): constante 5,1 e fator do M5 3,5. Os valores originais, com 2,1 e 1,8, estão no histórico do git:
 
 | Mac (chip, núcleos, GB, tela) | Capacidade | Resultado |
 |---|---|---|
-| M5, 8, 16, 2560×1664 (Air 13") | 30,24 | 1280×720, MetalFX Quality, 60 |
-| M4 Max, 40, 48, 3456×2234 | 126 | 3456×1944, MetalFX Performance, 60 |
-| M4 Max, 40, 48, 1920×1200 | 126 | 1920×1080, MetalFX Quality, 60 |
-| M1, 8, 8, sem tela | 16,8 | 1280×720, MetalFX Quality, 30 |
-| M3 Pro, 18, 18, sem tela | 51,03 | 1920×1080, MetalFX Balanced, 60 |
-| M2 Ultra, 76, 192, 3840×2160 | 183,5 | 3456×1944, MetalFX Balanced, 60 |
-| M3 Max, sem núcleos, 36, sem tela | 85,05 | 2560×1440, MetalFX Performance, 60 |
-| M7, 8, 16, sem tela | 30,24 | 1280×720, MetalFX Quality, 60 |
+| M5, 8, 16, 2560×1664 (Air 13") | 142,8 | 1920×1080, MetalFX Quality, 60 |
+| M4 Max, 40, 48, 3456×2234 | 306 | 2560×1440, nativo, 60 |
+| M4 Max, 40, 48, 1920×1200 | 306 | 1920×1080, nativo, 60 |
+| M1, 8, 8, sem tela | 40,8 | 1280×720, MetalFX Quality, 60 |
+| M3 Pro, 18, 18, sem tela | 123,9 | 1920×1080, MetalFX Quality, 60 |
+| M2 Ultra, 76, 192, 3840×2160 | 445,7 | 3840×2160, MetalFX Quality, 60 |
+| M3 Max, sem núcleos, 36, sem tela | 206,6 | 3840×2160, MetalFX Balanced, 60 |
+| M7, 8, 16, sem tela | 142,8 | 1920×1080, MetalFX Quality, 60 |
 | capacidade 75×2,0736, 16 GB | 155,5 | 1920×1080, nativo, 60 |
 | capacidade 40×2,0736, 16 GB | 82,9 | 1920×1080, MetalFX Quality, 60 |
+| capacidade 20, 16 GB | 20 | 1920×1080, MetalFX Performance, 30 |
 | capacidade 5, 16 GB | 5 | 1280×720, MetalFX Quality, 30, `belowMinimum` |
 
 - [ ] **Step 1: Escreva o teste que falha**
@@ -890,7 +891,7 @@ grep -E "^(output_res|upscaler|preset|fps_cap|game_timing|texture_compression)="
 grep BB_HARDWARE out/macdata-rec/launch.conf
 ```
 
-Expected: no M5 base 16 GB do usuário (estimativa provisória), `output_res=1280x720`, `upscaler=metalfx`, `preset=1`, `fps_cap=60`, `game_timing=fixed`, `texture_compression=1` e `BB_HARDWARE='Apple M5|8|16'`. Se já existir um benchmark deste Mac em `~/Library/Logs/Bloodborne/Benchmarks`, os valores seguem a medição.
+Expected: no M5 base 16 GB do usuário (após a calibração da Task 7), `output_res=1920x1080`, `upscaler=metalfx`, `preset=1`, `fps_cap=60`, `game_timing=fixed`, `texture_compression=1` e `BB_HARDWARE='Apple M5|8|16'`. Se já existir um benchmark deste Mac em `~/Library/Logs/Bloodborne/Benchmarks`, os valores seguem a medição.
 
 - [ ] **Step 6: Teste manual: Mac novo e botão**
 

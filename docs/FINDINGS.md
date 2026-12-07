@@ -2830,3 +2830,33 @@ The QoS boost is narrower than PC 52d4c75, which boosts every thread at PS4 prio
 (2026-12-06) shows the game's seven `EzWorkPool_Type*` job workers at 256, in the same band as FMOD (256-265), so
 the Mac boosts only threads whose name starts with `FMOD` (`runtime_thread_qos_boosted`, checked at thread start
 and on a rename). The job workers keep the default QoS and don't move ahead of `bb:DrawRec` or the GPU host.
+
+## 2026-12-07: recommended settings calibration, Apple M5 (8-core GPU, 16 GB, macOS 27.2)
+
+MacBook Air (Mac17,3, 2560x1664, 60 Hz), on AC power, branch `recommended-settings`. A copy of the
+player's save (not the benchmark save; standing where it loads, ~650 draws/frame), window, upscaler
+off, uncapped (`BB_FPS=uncap BB_FPS_LIMIT=0 BB_VBLANK_HZ=480 BB_PRESENT_MODE=Immediate`), 30 s stand
+through the game's own throughput mode (`BB_BENCHMARK=throughput`, `BB_BENCH_OUT`).
+
+- **1920x1080 native:** 2065 frames in 30.0 s = **68.8 FPS**, GPU-bound: GPU 14.14 ms median
+  (p90 15.06), busy 98%; game CPU 10.9 ms. (On this 60 Hz panel 1504 rows repeat `t_ms` with
+  `frame_ms=0`: count rows over the pass's duration, MACOS_BACKLOG.)
+- **1280x720 native:** the throughput mode never saw gameplay (frames over 1000 draws; this spot had
+  ~500 at 720p), so from the Frame stats lines of the same run once loaded: ~90 FPS, GPU busy
+  ~9.1 ms/frame (81-87%), ~500 draws/frame.
+- **Cost is not per pixel:** 14.1 ms at 2.07 MP vs ~9.1 ms at 0.92 MP fits t = 5.1 ms + 4.4 ms/MP,
+  a fixed part of 36% at 1080p (the 720p frame also drew fewer draws, so the fixed part may be
+  larger). The M4 Max shows the same, more so: 6.1 ms at 1080p, 7.39 ms at 1440p (2026-11-18).
+- **Constants** (owner's choice: keep the per-pixel model, recalibrate): `megapixelFPSPerCore`
+  2.1 → **5.1**, from the M4 Max's ~6.8 ms GPU time at 1080p native uncapped (2026-10-24; its FPS is
+  game-CPU-limited there): 1000 / 6.8 × 2.0736 / (40 × 1.5). M5 generation factor 1.8 → **3.5**
+  (68.8 × 2.0736 / (8 × 5.1)); it folds the M4 Max's fixed cost in, it is not a hardware ratio.
+  M1-M4 factors unchanged (estimates). Recommended profile for this Mac: **1920 × 1080, MetalFX
+  Quality (1280x720 render), 60 FPS cap**, fixed timing (was 1280 × 720 MetalFX Quality with 2.1/1.8).
+- **10.4 minutes of play with that profile** (the player's save copy, 125 five-second Frame stats
+  windows in gameplay): average **57.2 FPS**, median 59.3, lowest window 40.1; 24 windows under 55,
+  10 under 50, none under 40. GPU 13.8 ms/frame median (p90 14.8) at a 1280x720 render plus MetalFX:
+  more than the 720p-native stand (9.1 ms) because play scenes draw more (median 698, up to 1455
+  draws/frame). Most dips are GPU-bound (15-17 ms windows near the end of the run); a few (40-47 FPS
+  at 13-14 ms) are not. A lower quality level would save little (the fixed part dominates), so the
+  profile stays; 1080p native would not hold 60 here.

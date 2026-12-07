@@ -313,8 +313,8 @@ Rode do checkout (`bash scripts/macos/make_app.sh` ou `Bloodborne.command`) ou g
 
 ## Fase 6: configurações recomendadas
 
-- [ ] Primeira execução com `out/macdata-rec` vazio: o `bbport.ini` recebe o perfil e o `launch.conf` recebe `BB_HARDWARE` (plano, Task 5, Step 5).
+- [x] Primeira execução com `out/macdata-rec` vazio: o `bbport.ini` recebe o perfil e o `launch.conf` recebe `BB_HARDWARE` (plano, Task 5, Step 5).
 - [ ] "Recommended Settings…" lista as mudanças e Apply as grava (Task 5, Step 6).
 - [ ] `BB_HARDWARE` de outro Mac: aparece a folha "This Mac Is Different"; "Keep My Settings" não pergunta de novo.
-- [ ] Calibração no M5 (Task 7): FPS medido × 2,0736 comparado com a estimativa de 30,24, registrado no FINDINGS.
-- [ ] Jogar 10 minutos com o perfil recomendado: FPS segura o limite nas ruas de Yharnam Central (anote o mínimo).
+- [x] Calibração no M5 (Task 7): FPS medido × 2,0736 comparado com a estimativa de 30,24, registrado no FINDINGS.
+- [x] Jogar 10 minutos com o perfil recomendado: FPS segura o limite nas ruas de Yharnam Central (anote o mínimo).
