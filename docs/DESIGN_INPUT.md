@@ -79,6 +79,25 @@ like a PlayStation one, and misses paddles).
   `launcher/Model/Bindings.swift`; `tests/test_pad.c` checks its tables against the C ones and
   tests the mapping on SDL's virtual controller (`test_controller_remap`).
 
+## Keyboard sticks: sprint through direction changes (2026-12, ported from Supermedo/bloodborne_pc)
+
+The game ends a sprint when the left stick reads neutral or its direction jumps 45 degrees or more
+between two reads (measured by cassioKenji, bloodborne_pc PR #74). Keys alone did both: A+D summed
+to neutral, letting go of one key before pressing the next was a neutral read, and W -> W+A was a
+45-degree jump. `src/runtime_pad.c` now shapes the keyboard sticks (controller sticks are never
+touched), from these bbport.ini keys (`src/runtime_bindings.c`, no launcher controls yet):
+
+```ini
+stick_socd = last              # last (default): opposite keys held together give the newest one;
+                               # neutral: they cancel out, as before
+stick_release_delay_ms = 60    # 0..200: the left stick keeps its direction this long after release
+stick_circular = 0             # 1: W+A on the round gate (lower than the square's corner)
+stick_turn_rate = 900          # 0..5000 deg/s, steps of at most 30 degrees; 0: jumps
+```
+
+A half turn (A <-> D, W <-> S) goes round through forward. Tests: `tests/test_pad.c`
+(`test_keyboard_sticks`). Not yet checked in game: sprinting with A/D strafes and W -> W+A turns.
+
 ## Not now
 
 Rebinding inside the in-game menu; keyboard glyphs in

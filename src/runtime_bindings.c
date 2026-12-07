@@ -60,6 +60,8 @@ static const struct { const char *key, *defaults; } pad_inputs[PAD_INPUT_COUNT]=
 static uint16_t bound[BIND_COUNT][BIND_SLOTS];
 static int8_t pad_bound[PAD_INPUT_COUNT][BIND_SLOTS];
 static bool camera_keys_dpad=true, use_wheel;
+static const BindStick stick_defaults={.socd_last=true,.release_delay_ms=60,.circular=false,.turn_rate=900};
+static BindStick stick;
 static int loaded;
 
 static uint16_t parse_input(const char *name) {
@@ -112,6 +114,27 @@ static void parse_pad_list(int input, const char *list, int log) {
     }
 }
 
+/* stick_ keys (runtime_bindings.h). Returns whether `key` is one; a bad value keeps the default. */
+static bool parse_stick(const char *key, const char *value) {
+    char *end;
+    if (!strcmp(key,"stick_socd")) {
+        if (!strcasecmp(value,"last")) stick.socd_last=true;
+        else if (!strcasecmp(value,"neutral")) stick.socd_last=false;
+        else printf("Runtime: stick_socd: ignored \"%s\" (last or neutral)\n",value);
+    } else if (!strcmp(key,"stick_release_delay_ms") || !strcmp(key,"stick_turn_rate")) {
+        const int delay=key[6]=='r';
+        const long v=strtol(value,&end,10), max=delay ? 200 : 5000;
+        if (*value && !*end && v>=0 && v<=max) *(delay ? &stick.release_delay_ms : &stick.turn_rate)=(int)v;
+        else printf("Runtime: %s: ignored \"%s\" (0..%ld)\n",key,value,max);
+    } else if (!strcmp(key,"stick_circular")) {
+        stick.circular=atoi(value)!=0 || !strcasecmp(value,"on");
+    } else {
+        return false;
+    }
+    printf("Runtime: %s=%s\n",key,value);
+    return true;
+}
+
 static void trim(char *s) {
     size_t n=strlen(s);
     while (n && isspace((unsigned char)s[n-1])) s[--n]=0;
@@ -123,6 +146,7 @@ void runtime_bindings_load(const char *ini_path) {
     for (int a=0;a<BIND_COUNT;++a) parse_list(a,actions[a].defaults,0);
     for (int i=0;i<PAD_INPUT_COUNT;++i) if (PAD_IS_INPUT(i)) parse_pad_list(i,pad_inputs[i].defaults,0);
     camera_keys_dpad=true;
+    stick=stick_defaults;
     loaded=1;
     FILE *f=ini_path ? fopen(ini_path,"r") : NULL;
     if (f) {
@@ -134,6 +158,7 @@ void runtime_bindings_load(const char *ini_path) {
             char *key=line, *value=eq+1;
             trim(key); trim(value);
             if (!strcmp(key,"camera_keys_dpad")) { camera_keys_dpad=atoi(value)!=0; continue; }
+            if (parse_stick(key,value)) continue;
             for (int i=0;i<PAD_INPUT_COUNT;++i) {
                 if (!PAD_IS_INPUT(i) || strcmp(key,pad_inputs[i].key)) continue;
                 parse_pad_list(i,value,1);
@@ -175,6 +200,7 @@ uint64_t runtime_bindings_held(const bool *keys, uint32_t mouse) {
 
 bool runtime_bindings_camera_keys_dpad(void) { load_once(); return camera_keys_dpad; }
 bool runtime_bindings_use_wheel(void) { load_once(); return use_wheel; }
+const BindStick *runtime_bindings_stick(void) { load_once(); return &stick; }
 int runtime_bindings_pad(int input, int slot) {
     load_once();
     return PAD_IS_INPUT(input) && slot>=0 && slot<BIND_SLOTS ? pad_bound[input][slot] : -1;
