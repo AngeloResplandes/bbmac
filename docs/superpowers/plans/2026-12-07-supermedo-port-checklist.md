@@ -1,0 +1,26 @@
+# Supermedo port: checklist de verificação no jogo
+
+Checagens que dependem de rodar o jogo, coletadas por tarefa para o usuário executar.
+
+## Task 1.1
+
+As cinco correções do XML (Larger Frame Heaps, More Render Commands, NPC Talk Crash Fix,
+Laurence Cutscene Hang Fix, Black Clear Colour) agora são aplicadas em todo lançamento.
+
+Rodar (scratch data, nunca os saves reais de `~/Library/Application Support/Bloodborne`):
+
+```bash
+BB_DATA_DIR=$PWD/out/macdata BB_GAME_DIR=$GAME bash run.sh 2>&1 | tee out/fixes.log
+```
+
+Conferir:
+
+- [ ] A linha `Patches: FPS preset ...` lista os cinco nomes.
+- [ ] A tela antes do título fica preta, não cinza (Black Clear Colour).
+- [ ] Carregar um save de teste e andar 5 minutos sem `Crash:` no log.
+- [ ] Procurar `Frame pool: new peak` no log: o limite agora é de 1024 KiB, não 256.
+- [ ] Rodar uma vez acima de 1080p (`output_res=1440p`) e conferir no log que o heap GFX e o arena da GPU não falham
+      (Larger Frame Heaps e "Increased Graphics Heap Sizes" mexem na mesma tabela de tamanhos do heap GFX, em bytes
+      diferentes). Se falharem, aplicar o Larger Frame Heaps só quando o heap maior estiver desligado e registrar
+      em `docs/MACOS_BACKLOG.md`.
+- [ ] `BB_FIXES=0` no lançamento: a linha `Patches:` não lista mais as cinco correções.

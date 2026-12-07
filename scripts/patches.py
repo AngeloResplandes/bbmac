@@ -19,6 +19,10 @@ EBOOT_BASE=0x400000
 # half speed (the game's wall detector measured distance per frame, a 30 FPS rule).
 FPS_PRESETS={'30':[],'60':['60 FPS++'],'90':['90 FPS++','Sprint Fix (High FPS)'],
              'uncap':['Uncap FPS++','Sprint Fix (High FPS)']}
+# Crash and hang fixes from bloodborne_pc (Supermedo), applied on every launch.
+# Ported from Supermedo/bloodborne_pc 0ae6969 and scripts/patches.py FIXES.
+FIXES=['Larger Frame Heaps','More Render Commands','NPC Talk Crash Fix','Laurence Cutscene Hang Fix',
+       'Black Clear Colour']
 # Upscaler presets (bbport.ini "preset", the in-game menu): output / render size ratio. The game
 # then renders at 1920x1080 / ratio and the port's temporal upscaler restores the output size.
 OUTPUT_SIZE=(1920,1080)
@@ -482,7 +486,9 @@ def main():
     fps_patches = FPS_PRESETS[a.fps]
     if os.environ.get('BB_FPS_PATCH') in ('0', 'off', 'false'):
         fps_patches = []
-    raw_names = fps_patches + [n.strip() for n in a.extra.split(';') if n.strip()]
+    raw_names = FIXES + fps_patches + [n.strip() for n in a.extra.split(';') if n.strip()]
+    if os.environ.get('BB_FIXES') == '0':
+        raw_names = raw_names[len(FIXES):]
     raw_names += [n for n in effect_patches(read_settings(a.settings)) if n not in raw_names]
     raw_names += [n for n in cheat_patches(read_settings(a.settings)) if n not in raw_names]
     if intel_tonemap_fix() and INTEL_TONEMAP not in raw_names:

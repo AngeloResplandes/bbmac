@@ -274,7 +274,8 @@ class PatchSafetyTests(unittest.TestCase):
                 offset,size=struct.unpack_from('<QQ',blob,cursor);cursor+=16
                 writes.append((offset,blob[cursor:cursor+size]));cursor+=size
             self.assertEqual(cursor,len(blob))
-            expected=compile_patches(XML,FPS_PRESETS['60'],'01.09',SEGMENTS)
+            from patches import FIXES
+            expected=compile_patches(XML,FIXES+FPS_PRESETS['60'],'01.09',SEGMENTS)
             self.assertEqual(writes,expected+[(0x1000,b'\xcc'),(0x2000,b'\xdd')])
 
     def test_external_to_external_conflict_keeps_other_patches(self):
@@ -366,6 +367,26 @@ class CheatTests(unittest.TestCase):
         self.assertEqual([c['name'] for c in listed['cheats']], list(CHEATS))
         self.assertTrue(all(c['group'] and c['label'] for c in listed['cheats']))
         self.assertEqual(listed['external'], [])
+
+
+class FixesTest(unittest.TestCase):
+    def test_fixes_exist_in_xml_for_109(self):
+        import patches
+        root = ET.parse(XML).getroot()
+        found = {m.get('Name'): m.get('AppVer') for m in root.iter('Metadata')}
+        for name in patches.FIXES:
+            self.assertEqual(found.get(name), '01.09', name)
+
+    def test_fix_list(self):
+        import patches
+        self.assertEqual(patches.FIXES, ['Larger Frame Heaps', 'More Render Commands',
+                                         'NPC Talk Crash Fix', 'Laurence Cutscene Hang Fix',
+                                         'Black Clear Colour'])
+
+    def test_fixes_compile_together_with_the_larger_heap(self):
+        import patches
+        audit = PatchAudit()
+        compile_patches(XML, patches.FIXES + ['Increased Graphics Heap Sizes'], '01.09', SEGMENTS, audit)
 
 
 if __name__ == '__main__':
