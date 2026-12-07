@@ -820,13 +820,14 @@ void TextureCache::RefreshImage(Image& image) {
         const auto [mip_size, mip_pitch, mip_height, mip_offset] = image.info.mips_layout[m];
 
         // Protect GPU modified resources from accidental CPU reuploads.
-        // bbport: an image only ever filled from GPU buffer writes (the 1080p R32F one the game
-        // writes with a compute shader every frame: 9 MB) skips the CPU hash. The hash is only
-        // compared once the image is GPU-modified, and here it would read memory whose GPU write
-        // may still be pending; 0 makes that later comparison upload, as a changed hash would.
+        // bbport: every upload records the guest memory it saw, not only uploads of images
+        // the GPU had already written. An image the GPU writes after an upload from the buffer
+        // cache (GpuDirty: a storage image's first binding) or from a plain texture otherwise
+        // had no reference, and the first CPU write anywhere in its page replaced the GPU's
+        // contents with stale guest memory (a 1x1 exposure texture computed once: the
+        // character creation preview went black after one frame).
         const u8* mip_addr = std::bit_cast<u8*>(image.info.guest_address) + mip_offset;
-        const u64 mip_hash =
-            is_gpu_dirty && !is_gpu_modified ? 0 : XXH3_64bits(mip_addr, mip_size);
+        const u64 mip_hash = XXH3_64bits(mip_addr, mip_size);
         if (is_gpu_modified && !is_gpu_dirty && image.mip_hashes[m] == mip_hash) {
             continue;
         }
