@@ -2801,6 +2801,7 @@ Bisected with the same save, area and length (12-16 minutes each), all uncapped:
 | `BB_CODE_PATCHES=0` | none (XML fixes on) | no crash |
 | `BB_CLOTH_TIME=0` | all but the two cloth patches | no crash, 16 min |
 | `BB_STEADY_CLOTH=0` | all but Steady cloth | no crash, 16 min |
+| defaults after dda0099 (no switches) | all but Steady cloth (now opt-in) | no crash, 15 min |
 
 So the trigger is `scripts/cloth.py` ("Steady cloth", ported from PC fabb3ce, 7d6547c, d2063fb, 7a39487, 03094a7). Checked by reading: no cave overlaps
 (every cave and data-tail slot is disjoint), the registers it uses in the bend solvers (xmm9/10, xmm14/15) are
