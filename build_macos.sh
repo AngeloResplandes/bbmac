@@ -152,6 +152,9 @@ if [[ ${1:-} == --test ]]; then
         # The texture cache's view bound: a view never reaches past its image.
         cmake --build "${walker#*:}" --target view-range-test >/dev/null
         "${walker#*:}/view-range-test"
+        # The texture cache's images never move as the SlotVector grows.
+        cmake --build "${walker#*:}" --target slot-vector-test >/dev/null
+        "${walker#*:}/slot-vector-test"
     done
     # Metal-native M1: Metal::Object, Device ticks and limits, Metal::Encoder (arm64, no window);
     # again under Metal's validation layer.

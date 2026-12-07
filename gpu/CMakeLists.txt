@@ -443,6 +443,12 @@ target_compile_options(range-set-test PRIVATE -UNDEBUG)
 add_executable(view-range-test EXCLUDE_FROM_ALL ../tests/test_view_range.cpp)
 target_include_directories(view-range-test PRIVATE shadps4)
 target_compile_options(view-range-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+# SlotVector entries never move (shim/common/slot_vector_pages.cpp, Supermedo/bloodborne_pc 3a7cde8).
+add_executable(slot-vector-test EXCLUDE_FROM_ALL ../tests/test_slot_vector.cpp
+    shim/common/slot_vector_pages.cpp shim/common/assert.cpp shim/common/logging/log.cpp)
+target_include_directories(slot-vector-test PRIVATE shim shadps4)
+target_compile_options(slot-vector-test PRIVATE -UNDEBUG)
+target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
 # bbport: BB_ARENA_LAYOUT=runs with real Metal (guest memory buffers per GPU run).
 add_executable(arena-layout-test EXCLUDE_FROM_ALL ../tests/test_arena_layout.cpp)
 target_include_directories(arena-layout-test PRIVATE shim shadps4 third_party/gcn/include)
