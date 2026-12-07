@@ -135,8 +135,8 @@ da rwlock de regiões e escrevem os resultados depois de soltá-la. Use o diret�
 ## Task 2.3
 
 O áudio de 8 canais agora é rebaixado pelo próprio AudioOut para o número de canais do dispositivo (frentes em ganho
-unitário; o SDL as multiplicava por ~0,21, uns 13 dB a menos) e as threads de mix do FMOD (prioridade PS4 1 a 320)
-ganham `QOS_CLASS_USER_INTERACTIVE`. A fila do SDL continua no padrão do Mac (2 buffers do jogo); uma fila mais
+unitário; o SDL as multiplicava por ~0,21, uns 13 dB a menos) e as threads do FMOD (nome começando com `FMOD`,
+prioridade PS4 1 a 320) ganham `QOS_CLASS_USER_INTERACTIVE`. A fila do SDL continua no padrão do Mac (2 buffers do jogo); uma fila mais
 longa é opcional com `BB_AUDIO_LEAD_MS=<ms>` (por exemplo 80). `BB_THREAD_QOS=0` desliga o QoS. Use o diretório de
 dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
 
@@ -152,8 +152,9 @@ Com `BB_AUDIO_STATS=1`, cada linha `Audio stats port N` (a cada 5 s) traz `under
       com `BB_THREAD_QOS=0`. Em cada uma anote o último `underruns`, o maior `max gap` e a soma de `starved` no
       docs/FINDINGS.md (seção "Supermedo port: stereo level"). Só mude o padrão da fila se o padrão (a) tiver
       underruns; senão a fila longa continua opcional.
-- [ ] Conferir no `game.log` as linhas `is host thread ... prio N`: só as threads do FMOD (mixer, stream, file)
-      aparecem com prio <= 320; as demais ficam no padrão 700.
+- [ ] Conferir no `game.log` as linhas `is host thread ... prio N`: as threads do FMOD (mixer, stream, file) e os
+      workers `EzWorkPool_Type*` aparecem com prio <= 320 (256), mas só as de nome `FMOD...` ganham o QoS; os
+      workers ficam no QoS padrão. No Monitor de Atividade (ou `ps -M`), os workers não devem subir de prioridade.
 - [ ] Comparar com `BB_AUDIO_GAIN` sem definir (ganho 1.00) e com `BB_AUDIO_GAIN=0.5`: o segundo fica 6 dB mais baixo,
       e o primeiro soa tão alto quanto outros apps do Mac no mesmo volume do sistema (ouça o diálogo perto de
       0 dBFS em estéreo e compare o `clipped`).
@@ -233,12 +234,17 @@ primeiro início depois desta atualização.
 - [ ] Jogue 10 minutos em Yharnam central e na cena depois de Rom (cutscene que travava no PC): nenhuma linha
       `Crash:` ou `STOP:` no `game.log`. Se aparecer `GPU: draw skipped: its vertex buffer table pointer is
       null` (no máximo 5 vezes por sessão), anote a cena e se algum objeto sumiu naquele quadro.
+- [ ] Luta contra Ebrietas ou a Floresta Proibida (#74, FINDINGS 2026-10-27): ali a tabela de vertex buffer vem
+      nula, e esses draws, que desde a 0.5.10 liam zeros, agora são pulados. Jogue alguns minutos na cena: nenhuma
+      linha `Crash:` ou `STOP:`, nenhum `SRT walker load N faulted` em série, e a linha `GPU: draw skipped: its
+      vertex buffer table pointer is null` pode aparecer. Compare com um print ou vídeo da 0.5.10 na mesma cena:
+      nada deve sumir (os draws pulados tinham vertex buffers de tamanho zero). Se algo sumir, anote o que e onde.
 - [ ] Sem polígonos esticados nem membros gigantes em personagens e inimigos (a área do relatório do PC é a
       Clínica da Iosefka, e personagens em geral). Neste Mac não se espera o defeito (limite de 40 buffers);
       se aparecer, anote a cena e o hash do shader, porque o `9566a1d` então precisaria de um porte maior.
 - [ ] Flips: nenhuma linha `Crash:`/`STOP:` com "Out of order flip IRQ" nem "EOP flip submission failed". A
       linha `VideoOut: flip IRQ for buffer N before its label (...); flipping anyway` pode aparecer (no máximo 5
-      vezes por sessão, depois de esperar até 20 ms pelo label); se aparecer em toda cena, anote.
+      vezes por sessão; o flip segue na hora, sem esperar pelo label); se aparecer em toda cena, anote.
 - [ ] Linha `Unknown data_format=... and num_format=..., using ...` ou `image format ... has no Metal texture
       format, using ...` no log: cada uma sai uma vez por formato. Anote qual formato e a cena; o jogo não
       deve parar.
