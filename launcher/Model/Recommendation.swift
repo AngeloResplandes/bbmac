@@ -158,3 +158,20 @@ extension Recommendation {
         return nil
     }
 }
+
+/// What the launcher does with the recommended settings when it reads the settings.
+enum RecommendationPrompt: Equatable {
+    /// No bbport.ini: the first start; apply without asking.
+    case applyNow
+    /// Settings from before this feature: remember this Mac, don't ask.
+    case recordOnly
+    /// The settings were made on another Mac: offer the recommendation.
+    case askNewMac
+    case none
+
+    static func decide(settingsExist: Bool, saved: String?, current: String) -> RecommendationPrompt {
+        guard settingsExist else { return .applyNow }
+        guard let saved else { return .recordOnly }
+        return saved == current ? .none : .askNewMac
+    }
+}

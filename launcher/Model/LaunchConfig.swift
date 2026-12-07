@@ -37,6 +37,7 @@ enum Shell {
 /// Bloodborne.command): BB_GAME_DIR, BB_SAVE_DIR (absent: the default), BB_SHOW_LAUNCHER, and the
 /// update check's BB_CHECK_UPDATES (absent: not asked yet), BB_UPDATE_TEST_BUILDS, BB_UPDATE_ONLINE_BETA,
 /// BB_UPDATE_SKIP (a version the player skipped) and BB_UPDATE_CHECKED (the last automatic check, Unix seconds).
+/// BB_HARDWARE is the Mac the settings were made for (MacHardware.signature).
 /// Other assignments in it (BB_DATA_DIR, BB_FPS, ...) stay in the IniFile.
 struct LaunchConfig: Equatable {
     var gameDir: URL?
@@ -52,13 +53,16 @@ struct LaunchConfig: Equatable {
     var onlineBeta: Bool?
     var skippedVersion: String?
     var lastUpdateCheck: Date?
+    /// MacHardware.signature of the Mac bbport.ini's display settings were made on; nil before
+    /// the recommended settings existed (RecommendationPrompt).
+    var hardwareSignature: String?
     private(set) var dataDir: URL?
     /// Other BB_* / MTL_* / MVK_* assignments (diagnostics such as BB_FRAME_STATS=1): passed on to
     /// the game; a variable already set in the environment wins (#69).
     private(set) var extraEnvironment: [String: String] = [:]
     static let ownKeys: Set<String> = ["BB_GAME_DIR", "BB_SAVE_DIR", "BB_BACKUP_DIR", "BB_SHOW_LAUNCHER", "BB_CHECK_UPDATES",
                                        "BB_UPDATE_TEST_BUILDS", "BB_UPDATE_ONLINE_BETA", "BB_UPDATE_SKIP", "BB_UPDATE_CHECKED",
-                                       "BB_LAUNCH_CONF"]
+                                       "BB_HARDWARE", "BB_LAUNCH_CONF"]
 
     init() {}
 
@@ -78,6 +82,7 @@ struct LaunchConfig: Equatable {
         skippedVersion = ini["BB_UPDATE_SKIP"].map(Shell.unquote).flatMap { $0.isEmpty ? nil : $0 }
         lastUpdateCheck = ini["BB_UPDATE_CHECKED"].flatMap { TimeInterval(Shell.unquote($0)) }
             .map(Date.init(timeIntervalSince1970:))
+        hardwareSignature = ini["BB_HARDWARE"].map(Shell.unquote).flatMap { $0.isEmpty ? nil : $0 }
         for case let .entry(key, value) in ini.lines
         where ["BB_", "MTL_", "MVK_"].contains(where: key.hasPrefix) && !Self.ownKeys.contains(key)
             && key.allSatisfy({ $0.isUppercase || $0.isNumber || $0 == "_" }) {
@@ -100,5 +105,6 @@ struct LaunchConfig: Equatable {
         ini["BB_UPDATE_ONLINE_BETA"] = onlineBeta.map { $0 ? "1" : "0" }
         ini["BB_UPDATE_SKIP"] = skippedVersion.map(Shell.quote)
         ini["BB_UPDATE_CHECKED"] = lastUpdateCheck.map { String(Int($0.timeIntervalSince1970)) }
+        ini["BB_HARDWARE"] = hardwareSignature.map(Shell.quote)
     }
 }

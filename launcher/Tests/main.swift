@@ -1202,6 +1202,27 @@ do {
     try? fm.removeItem(at: folder)
 }
 
+// launch.conf BB_HARDWARE and when the launcher applies or offers the recommended settings.
+do {
+    var conf = LaunchConfig(ini: IniFile(text: "BB_HARDWARE='Apple M5|8|16'\nBB_FRAME_STATS=1\n"))
+    check(conf.hardwareSignature == "Apple M5|8|16", "read BB_HARDWARE")
+    check(conf.extraEnvironment["BB_HARDWARE"] == nil && conf.extraEnvironment["BB_FRAME_STATS"] == "1",
+          "BB_HARDWARE is the launcher's own, not passed to the game")
+    check(LaunchConfig().hardwareSignature == nil && LaunchConfig(ini: IniFile(text: "BB_HARDWARE=\n")).hardwareSignature == nil,
+          "absent or empty")
+    var ini = IniFile()
+    conf.hardwareSignature = "Apple M4 Max|40|48"
+    conf.apply(to: &ini)
+    check(ini["BB_HARDWARE"] == "'Apple M4 Max|40|48'", "written shell-quoted: \(ini["BB_HARDWARE"] ?? "nil")")
+    check(LaunchConfig(ini: ini).hardwareSignature == conf.hardwareSignature, "round trip")
+
+    check(RecommendationPrompt.decide(settingsExist: false, saved: nil, current: "a") == .applyNow, "first start: apply")
+    check(RecommendationPrompt.decide(settingsExist: false, saved: "b", current: "a") == .applyNow, "settings deleted: apply")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: nil, current: "a") == .recordOnly, "settings from before: remember the Mac")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: "a", current: "a") == .none, "same Mac: nothing")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: "b", current: "a") == .askNewMac, "another Mac: ask")
+}
+
 if failures > 0 {
     print("FAIL: launcher model, \(failures) failed")
     exit(1)
