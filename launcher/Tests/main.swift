@@ -1073,8 +1073,26 @@ do {
     try? fm.removeItem(at: dir)
 }
 
+// MacHardware: chip generation and variant, the launch.conf signature, this Mac.
+do {
+    let m5 = MacHardware(chip: "Apple M5", gpuCores: 8, memoryGB: 16)
+    check(m5.generation == 5 && m5.variant == .base, "M5: generation 5, base")
+    let m4max = MacHardware(chip: "Apple M4 Max", gpuCores: 40, memoryGB: 48)
+    check(m4max.generation == 4 && m4max.variant == .max, "M4 Max")
+    check(MacHardware(chip: "Apple M3 Pro", gpuCores: 18, memoryGB: 18).variant == .pro, "M3 Pro")
+    check(MacHardware(chip: "Apple M2 Ultra", gpuCores: 76, memoryGB: 192).variant == .ultra, "M2 Ultra")
+    check(MacHardware(chip: "Intel(R) Core(TM) i9", gpuCores: nil, memoryGB: 16).generation == nil, "not an M chip")
+    check(m5.signature == "Apple M5|8|16", "signature: \(m5.signature)")
+    let noCores = MacHardware(chip: "Apple M3 Max", gpuCores: nil, memoryGB: 36)
+    check(noCores.signature == "Apple M3 Max|0|36", "signature without GPU cores")
+    check(m5.description == "Apple M5, 8-core GPU, 16 GB", "description: \(m5.description)")
+    check(noCores.description == "Apple M3 Max, 36 GB", "description without GPU cores")
+    let here = MacHardware.current()
+    check(here.memoryGB > 0 && here.chip != "unknown" && !here.chip.isEmpty, "this Mac: \(here.description)")
+}
+
 if failures > 0 {
     print("FAIL: launcher model, \(failures) failed")
     exit(1)
 }
-print("PASS: launcher model (ini, resolutions, settings, launch.conf, saves, launch plan, crash report, updates, session logs, native crashes, benchmark, mods and cheats, controls)")
+print("PASS: launcher model (ini, resolutions, settings, launch.conf, saves, launch plan, crash report, updates, session logs, native crashes, benchmark, mods and cheats, controls, hardware, recommended settings)")
