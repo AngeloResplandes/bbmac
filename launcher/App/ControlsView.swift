@@ -30,6 +30,12 @@ struct ControlsView: View {
                     NumberSlider(label: "Vertical speed", value: $model.settings.mouseVertical, range: 0.25...4, format: "%.2f\u{00D7}",
                                  help: "How fast the camera turns up and down, relative to left and right.")
                     Toggle("Invert vertical", isOn: $model.settings.mouseInvertY)
+                    Picker("Turning", selection: $model.settings.mouseDirect) {
+                        Text("Like a stick").tag(false)
+                        Text("Direct (1:1)").tag(true)
+                    }
+                    .disabled(!model.settings.mouseLook)
+                    .help("Direct: the mouse turns the game's camera itself, with no stick dead zone or acceleration, like a PC game. Locked on, a quick sweep switches targets. Applies at the next start.")
                     Text("Turning still too slow? Raise Camera speed in the game's own options too. Mouse buttons and the wheel reach the game while it holds the cursor. The in-game menu (\u{2318},) has these sliders too, live.")
                         .font(.caption).foregroundStyle(.secondary)
                 }

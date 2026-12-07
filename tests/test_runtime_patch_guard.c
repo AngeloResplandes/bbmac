@@ -7,6 +7,8 @@
 
 /* This verifier never installs a hook or runs the guest allocation callback. */
 void *runtime_low_alloc_aligned(size_t size,size_t align) { (void)size; (void)align; abort(); }
+/* The direct mouse camera's sites (runtime_mouse_camera.c, tested on its own): one fake site. */
+int runtime_mouse_camera_sites_conflict(uint64_t offset,size_t size) { return offset<=0x10 && 0x10<offset+size; }
 
 static void entry(FILE *f,uint64_t offset,const unsigned char *data,uint64_t size) {
     assert(fwrite(&offset,8,1,f)==1 && fwrite(&size,8,1,f)==1);
@@ -25,6 +27,7 @@ int main(void) {
     assert(runtime_patch_conflict(UINT64_MAX,&changed,2));
     const unsigned char call[]={0xe8,0xa2,0xce,0xb3,0x00},ret[]={0xc3,0x90,0x90,0x90,0x90};
     assert(!runtime_patch_conflict(0x2483ec1-0x400000,call,sizeof(call)));
+    assert(!strcmp(runtime_patch_conflict(0x10,&changed,1),"direct mouse camera"));
     assert(runtime_patch_conflict(0x2483ec1-0x400000,ret,sizeof(ret)));
     setenv("BB_MOVIE_LOCK","0",1);
     assert(!runtime_patch_conflict(sites[5],&changed,1));

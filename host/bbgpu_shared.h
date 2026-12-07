@@ -35,7 +35,8 @@
 #define BBGPU_GUEST_MAX UINT64_C(0xfc00000000)
 
 #define BBGPU_SHARED_MAGIC 0x31424742u /* "BGB1" */
-#define BBGPU_SHARED_VERSION 12u /* 6: mouse look; 7: mouse wheel; 12: native Mac Settings snapshot */
+#define BBGPU_SHARED_VERSION 13u /* 6: mouse look; 7: mouse wheel; 12: native Mac Settings snapshot;
+                                   13: mouse motion totals (direct mouse camera) */
 #define BBGPU_CONTROL_SIZE (UINT64_C(4) << 20) /* control block and rings */
 /* Command buffer copies (game side, at submit; the host parses these): the game may rewrite its
  * command buffers once the submit returns, before the host has parsed them. */
@@ -231,6 +232,10 @@ typedef struct {
     /* Mouse wheel steps while the window holds the cursor, counted up (the game turns each step
      * into a short press of whatever is bound to Wheel Up / Wheel Down, runtime_pad.c). */
     uint32_t mouse_wheel_up, mouse_wheel_down;
+    /* The mouse's motion while the window holds the cursor, added up in 1/256 counts, with the
+     * sensitivity, vertical speed and inversion applied (the direct mouse camera,
+     * src/runtime_mouse_camera.c, turns the camera by the change since its last update). */
+    int64_t mouse_x_q8, mouse_y_q8;
 } BbGpuShared;
 
 #define BBGPU_SUBMIT_RING_OFFSET (UINT64_C(64) << 10)

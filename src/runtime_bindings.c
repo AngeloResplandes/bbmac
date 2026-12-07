@@ -62,6 +62,8 @@ static int8_t pad_bound[PAD_INPUT_COUNT][BIND_SLOTS];
 static bool camera_keys_dpad=true, use_wheel;
 static const BindStick stick_defaults={.socd_last=true,.release_delay_ms=60,.circular=false,.turn_rate=900};
 static BindStick stick;
+static bool mouse_direct;
+static int mouse_lock_switch=60;
 static int loaded;
 
 static uint16_t parse_input(const char *name) {
@@ -114,7 +116,8 @@ static void parse_pad_list(int input, const char *list, int log) {
     }
 }
 
-/* stick_ keys (runtime_bindings.h). Returns whether `key` is one; a bad value keeps the default. */
+/* stick_ and mouse_camera keys (runtime_bindings.h). Returns whether `key` is one; a bad value keeps
+ * the default. */
 static bool parse_stick(const char *key, const char *value) {
     char *end;
     if (!strcmp(key,"stick_socd")) {
@@ -126,6 +129,14 @@ static bool parse_stick(const char *key, const char *value) {
         const long v=strtol(value,&end,10), max=delay ? 200 : 5000;
         if (*value && !*end && v>=0 && v<=max) *(delay ? &stick.release_delay_ms : &stick.turn_rate)=(int)v;
         else printf("Runtime: %s: ignored \"%s\" (0..%ld)\n",key,value,max);
+    } else if (!strcmp(key,"mouse_camera")) {
+        if (!strcasecmp(value,"direct")) mouse_direct=true;
+        else if (!strcasecmp(value,"stick")) mouse_direct=false;
+        else printf("Runtime: mouse_camera: ignored \"%s\" (stick or direct)\n",value);
+    } else if (!strcmp(key,"mouse_lock_switch")) {
+        const long v=strtol(value,&end,10);
+        if (*value && !*end && v>=0 && v<=2000) mouse_lock_switch=(int)v;
+        else printf("Runtime: mouse_lock_switch: ignored \"%s\" (0..2000)\n",value);
     } else if (!strcmp(key,"stick_circular")) {
         stick.circular=atoi(value)!=0 || !strcasecmp(value,"on");
     } else {
@@ -147,6 +158,8 @@ void runtime_bindings_load(const char *ini_path) {
     for (int i=0;i<PAD_INPUT_COUNT;++i) if (PAD_IS_INPUT(i)) parse_pad_list(i,pad_inputs[i].defaults,0);
     camera_keys_dpad=true;
     stick=stick_defaults;
+    mouse_direct=false;
+    mouse_lock_switch=60;
     loaded=1;
     FILE *f=ini_path ? fopen(ini_path,"r") : NULL;
     if (f) {
@@ -201,6 +214,8 @@ uint64_t runtime_bindings_held(const bool *keys, uint32_t mouse) {
 bool runtime_bindings_camera_keys_dpad(void) { load_once(); return camera_keys_dpad; }
 bool runtime_bindings_use_wheel(void) { load_once(); return use_wheel; }
 const BindStick *runtime_bindings_stick(void) { load_once(); return &stick; }
+bool runtime_bindings_mouse_direct(void) { load_once(); return mouse_direct; }
+int runtime_bindings_mouse_lock_switch(void) { load_once(); return mouse_lock_switch; }
 int runtime_bindings_pad(int input, int slot) {
     load_once();
     return PAD_IS_INPUT(input) && slot>=0 && slot<BIND_SLOTS ? pad_bound[input][slot] : -1;

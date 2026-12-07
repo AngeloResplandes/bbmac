@@ -77,6 +77,11 @@ typedef struct {
     int turn_rate;
 } BindStick;
 const BindStick *runtime_bindings_stick(void);
+/* bbport.ini mouse_camera = stick (default) | direct: with direct, the mouse turns the game's
+ * camera itself, 1:1 (runtime_mouse_camera.c); mouse_lock_switch = 0..2000 mouse counts that
+ * switch the lock-on target with the direct camera (default 60, 0 off). */
+bool runtime_bindings_mouse_direct(void);
+int runtime_bindings_mouse_lock_switch(void);
 /* Whether any action is bound to the wheel (only then are wheel steps turned into presses). */
 bool runtime_bindings_use_wheel(void);
 /* The controller buttons (PAD_*, PAD_SELECT...) bound to pad input `input` (PAD_IS_INPUT), -1 for

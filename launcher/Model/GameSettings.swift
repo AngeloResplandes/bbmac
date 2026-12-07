@@ -128,6 +128,9 @@ struct GameSettings: Equatable {
     var mouseSensitivity = 1.0
     var mouseVertical = 1.0
     var mouseInvertY = false
+    /// bbport.ini mouse_camera=direct (src/runtime_mouse_camera.c): the mouse turns the game's camera
+    /// itself, 1:1, instead of pushing the right stick; locked on, a sweep switches targets.
+    var mouseDirect = false
     /// bbport.ini camera_keys_dpad (src/runtime_bindings.c): with the mouse camera, the camera keys
     /// press the d-pad.
     var cameraKeysDpad = true
@@ -190,6 +193,7 @@ struct GameSettings: Equatable {
         if let v = ini["mouse_sensitivity"].flatMap(Double.init) { mouseSensitivity = min(max(v, 0.1), 10) }
         if let v = ini["mouse_vertical"].flatMap(Double.init) { mouseVertical = min(max(v, 0.25), 4) }
         if let v = flag("mouse_invert_y") { mouseInvertY = v }
+        if let v = ini["mouse_camera"] { mouseDirect = v.lowercased() == "direct" }
         if let v = flag("camera_keys_dpad") { cameraKeysDpad = v }
         if let v = flag("pad_menu_combo") { padMenuCombo = v }
         bindings = Bindings(ini: ini)
@@ -237,6 +241,7 @@ struct GameSettings: Equatable {
         ini["mouse_sensitivity"] = String(format: "%.2f", mouseSensitivity)
         ini["mouse_vertical"] = String(format: "%.2f", mouseVertical)
         ini["mouse_invert_y"] = mouseInvertY ? "1" : "0"
+        ini["mouse_camera"] = mouseDirect ? "direct" : nil
         ini["camera_keys_dpad"] = cameraKeysDpad ? nil : "0"
         ini["pad_menu_combo"] = padMenuCombo ? "1" : "0"
         bindings.apply(to: &ini)

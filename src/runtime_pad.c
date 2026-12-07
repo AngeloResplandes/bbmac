@@ -13,6 +13,7 @@
 #include "runtime.h"
 #include "gpu/bbgpu.h"
 #include "runtime_bindings.h"
+#include "runtime_mouse_camera.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -382,10 +383,55 @@ static uint32_t mouse_inputs(void) {
     return 0;
 #endif
 }
+/* Lock-on target switching with the direct mouse camera, as in Dark Souls III on PC: while locked
+ * on the game turns the camera and the right stick only switches targets, with a flick. The
+ * motion is gathered (fading over ~150 ms, so slow drift does not add up), and once it passes
+ * bbport.ini mouse_lock_switch counts the stick is pushed fully that way for 100 ms, then left
+ * neutral for 250 ms so the game sees each flick on its own. The larger axis picks left/right or
+ * up/down. Returns 1 while it sends one (*x, *y: -127..127). Ported from Supermedo/bloodborne_pc
+ * dbf61f8. */
+typedef struct { double x, y; int flick_x, flick_y; uint64_t until_us, ready_us, at_us; } LockSwitch;
+static LockSwitch lock_switch;
+static int lock_switch_flick(LockSwitch *l, double dx, double dy, int threshold, uint64_t now, int *x, int *y) {
+    const double dt_ms=l->at_us && now>l->at_us ? (double)(now-l->at_us)/1000.0 : 0.0;
+    l->at_us=now;
+    const double fade=exp(-(dt_ms>100.0 ? 100.0 : dt_ms)/150.0);
+    l->x=l->x*fade+dx;
+    l->y=l->y*fade+dy;
+    if (now>=l->ready_us && (fabs(l->x)>=threshold || fabs(l->y)>=threshold)) {
+        const int horizontal=fabs(l->x)>=fabs(l->y);
+        l->flick_x=horizontal ? (l->x<0 ? -127 : 127) : 0;
+        l->flick_y=horizontal ? 0 : (l->y<0 ? -127 : 127);
+        l->until_us=now+100000;
+        l->ready_us=now+350000;
+        l->x=l->y=0.0;
+    }
+    if (now<l->until_us) { *x=l->flick_x; *y=l->flick_y; return 1; }
+    if (now<l->ready_us) l->x=l->y=0.0; /* no motion saved up meanwhile */
+    *x=*y=0;
+    return 0;
+}
+
 static void add_mouse(PadData *d) {
 #ifdef __APPLE__
     const BbGpuShared *s=pad_shared ? (const BbGpuShared *)pad_shared() : NULL;
     if (!s || !__atomic_load_n(&s->mouse_captured,__ATOMIC_ACQUIRE) || bbgpu_overlay_captures_input()) return;
+    /* The direct camera turns the camera itself (runtime_mouse_camera.c); locked on, the mouse
+     * switches targets instead. */
+    static int64_t seen_x, seen_y; static int seen;
+    const int64_t tx=__atomic_load_n(&s->mouse_x_q8,__ATOMIC_RELAXED), ty=__atomic_load_n(&s->mouse_y_q8,__ATOMIC_RELAXED);
+    const double mdx=seen ? (double)(tx-seen_x)/256.0 : 0.0, mdy=seen ? (double)(ty-seen_y)/256.0 : 0.0;
+    seen_x=tx; seen_y=ty; seen=1;
+    if (runtime_mouse_camera_active()) {
+        const int threshold=runtime_bindings_mouse_lock_switch();
+        if (!runtime_mouse_camera_locked_on() || threshold<=0) { lock_switch.x=lock_switch.y=0.0; return; }
+        int fx, fy;
+        if (lock_switch_flick(&lock_switch,mdx,mdy,threshold,now_us(),&fx,&fy)) {
+            d->right_x=key_axis(fx,0);
+            d->right_y=key_axis(fy,0);
+        }
+        return;
+    }
     const double vx=__atomic_load_n(&s->mouse_vx,__ATOMIC_RELAXED);
     const double vy=__atomic_load_n(&s->mouse_vy,__ATOMIC_RELAXED);
     const double speed=sqrt(vx*vx+vy*vy);

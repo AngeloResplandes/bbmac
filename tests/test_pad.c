@@ -15,6 +15,8 @@ void bbgpu_bench_set_phase(uint32_t phase, const char *error) { (void)phase; (vo
 volatile int runtime_bench_map_opened;
 void runtime_mac_settings_pad(uint32_t *buttons) { (void)buttons; }
 int runtime_text_input_open(void) { return 0; }
+int runtime_mouse_camera_active(void) { return 0; }
+int runtime_mouse_camera_locked_on(void) { return 0; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     (void)table; (void)count; (void)name;
     return 0;
@@ -189,6 +191,25 @@ static void test_keyboard_sticks(void) {
     use_keys=0;
 }
 
+/* Lock-on switching with the direct camera (Supermedo/bloodborne_pc dbf61f8): a sweep past the
+ * threshold flicks the stick fully for 100 ms, then 250 ms neutral; slow drift fades away. */
+static void test_lock_switch(void) {
+    LockSwitch l={0};
+    int x, y;
+    assert(!lock_switch_flick(&l,30,5,60,1000000,&x,&y) && x==0 && y==0);
+    assert(lock_switch_flick(&l,40,-5,60,1010000,&x,&y) && x==127 && y==0);   /* 70 > 60: right */
+    assert(lock_switch_flick(&l,0,0,60,1100000,&x,&y) && x==127);              /* held 100 ms */
+    assert(!lock_switch_flick(&l,500,0,60,1120000,&x,&y) && x==0 && y==0);     /* then neutral */
+    assert(!lock_switch_flick(&l,0,0,60,1370000,&x,&y));                       /* nothing saved up */
+    assert(lock_switch_flick(&l,-10,-80,60,1380000,&x,&y) && x==0 && y==-127); /* larger axis: up */
+    LockSwitch drift={0};
+    for (uint64_t t=0;t<40;++t) assert(!lock_switch_flick(&drift,1,0,60,2000000+t*100000,&x,&y)); /* 10/s fades */
+    assert(runtime_bindings_mouse_lock_switch()==60 && !runtime_bindings_mouse_direct());
+    load_ini_text("mouse_camera=direct\nmouse_lock_switch=0\n");
+    assert(runtime_bindings_mouse_direct() && runtime_bindings_mouse_lock_switch()==0);
+    runtime_bindings_load(NULL);
+}
+
 /* The launcher's tables (launcher/Model/KeyCodes.swift, Bindings.swift) against SDL and
  * runtime_bindings.c: every key name is SDL's own spelling, every action and default the same. */
 static void test_launcher_tables(void) {
@@ -323,6 +344,7 @@ int main(void) {
     assert(pad_init()==0 && pad_open(1,0,0,NULL)==1);
     test_bindings();
     test_keyboard_sticks();
+    test_lock_switch();
     test_launcher_tables();
     PadData data;
     inject(path,"cross l3 touchpad_left");

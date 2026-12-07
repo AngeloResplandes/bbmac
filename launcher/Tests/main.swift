@@ -145,6 +145,13 @@ do {
     clothOn.apply(to: &clothFile)
     check(clothFile["steady_cloth"] == "1", "steady_cloth=1 is written")
     check(defaults.fieldOfView == 43 && file["fov"] == nil, "field of view: the game's 43 by default, no fov key")
+    check(!defaults.mouseDirect && file["mouse_camera"] == nil, "mouse camera: stick mode by default, no key")
+    check(GameSettings(ini: IniFile(text: "mouse_camera=direct\n")).mouseDirect, "mouse_camera=direct is read")
+    var direct = GameSettings()
+    direct.mouseDirect = true
+    var directFile = IniFile(text: "")
+    direct.apply(to: &directFile)
+    check(directFile["mouse_camera"] == "direct", "mouse_camera=direct is written")
     check(GameSettings(ini: IniFile(text: "fov=60\n")).fieldOfView == 60, "fov=60 is read")
     check(GameSettings(ini: IniFile(text: "fov=200\n")).fieldOfView == 90, "fov is clamped to 90")
     var wide = GameSettings()
