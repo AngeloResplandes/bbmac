@@ -361,7 +361,7 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
             if (queued<0) queued=0;
             if (p->stats) {
                 if (!p->stat_buffers || queued<p->stat_min_queued) p->stat_min_queued=queued;
-                if (queued==0) ++p->stat_starved;
+                if (queued==0 && p->primed) ++p->stat_starved; /* an empty queue before priming is not a starve */
             }
             if (!p->primed) {
                 /* Silence only before the first real buffer. */
