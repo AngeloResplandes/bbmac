@@ -3,9 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <atomic>
-#include <chrono>
 #include <cstdio>
-#include <thread>
 
 #include "common/assert.h"
 #include "common/elf_info.h"
@@ -411,30 +409,22 @@ s32 sceVideoOutSubmitEopFlip(s32 handle, u32 buf_id, u32 mode, s64 flip_arg, voi
     Platform::IrqC::Instance()->RegisterOnce(
         Platform::InterruptId::GfxFlip, [=](Platform::InterruptId irq) {
             ASSERT_MSG(irq == Platform::InterruptId::GfxFlip, "An unexpected IRQ occured");
-            // bbport: a corrupted command buffer (load-time overlap, MACOS_BACKLOG) or a label
-            // write still queued on the draw recording thread can make the flip IRQ arrive ahead
-            // of its label. Wait briefly for it, then flip anyway: this handler runs once, so
-            // skipping it would leave the game waiting for the flip (at worst a frame shows
-            // twice). In the split this handler is registered and runs in the GPU host (the
-            // GnmDriver flip patch runs there and raises the EOP flip event), the only process
-            // that writes the labels (design P3a): buffer_labels is the array whose address
-            // sceVideoOutGetBufferLabelAddress publishes (BbSplit::Shared()->label_address), so
-            // bb-probe's own copy is never read here.
+            // bbport: a corrupted command buffer (load-time overlap, MACOS_BACKLOG) can raise the
+            // flip IRQ ahead of its label. Flip anyway: this handler runs once, so skipping it
+            // would leave the game waiting for the flip. No wait for the label: PatchFlipRequest
+            // places the label WriteData before the flip NOP and both go through the same
+            // RunInOrder queue on this thread, so the label is written before SignalFlip and
+            // waiting here could never succeed (it would only stall the GPU command thread and
+            // hold the GfxFlip mutex). In the split this handler runs in the GPU host, the only
+            // process that writes the labels (design P3a): buffer_labels is the array whose
+            // address sceVideoOutGetBufferLabelAddress publishes (BbSplit::Shared()->label_address).
             if (port->buffer_labels[buf_id] != 1) {
-                const auto deadline =
-                    std::chrono::steady_clock::now() + std::chrono::milliseconds(20);
-                while (reinterpret_cast<volatile u64&>(port->buffer_labels[buf_id]) != 1 &&
-                       std::chrono::steady_clock::now() < deadline) {
-                    std::this_thread::yield();
-                }
-                if (port->buffer_labels[buf_id] != 1) {
-                    static std::atomic<u32> reported{0};
-                    if (reported.fetch_add(1, std::memory_order_relaxed) < 5) {
-                        std::fprintf(stderr,
-                                     "VideoOut: flip IRQ for buffer %u before its label (%d); "
-                                     "flipping anyway\n",
-                                     buf_id, int(port->buffer_labels[buf_id]));
-                    }
+                static std::atomic<u32> reported{0};
+                if (reported.fetch_add(1, std::memory_order_relaxed) < 5) {
+                    std::fprintf(stderr,
+                                 "VideoOut: flip IRQ for buffer %u before its label (%d); "
+                                 "flipping anyway\n",
+                                 buf_id, int(port->buffer_labels[buf_id]));
                 }
             }
             const auto result = driver->SubmitFlip(port, buf_id, flip_arg, true);
