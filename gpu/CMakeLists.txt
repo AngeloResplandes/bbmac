@@ -148,6 +148,49 @@ file(GLOB_RECURSE RECOMPILER CONFIGURE_DEPENDS shadps4/shader_recompiler/*.cpp)
 list(FILTER VIDEO_CORE EXCLUDE REGEX "renderdoc\\.cpp$")
 # The Metal renderer (renderer_metal/) is added in the APPLE block below.
 list(FILTER VIDEO_CORE EXCLUDE REGEX "renderer_metal/")
+
+# bbport: the shader build, a fingerprint of the sources that decide what the pipeline caches
+# hold (the recompiler, the registers it reads, the pipeline keys and their serialization, and
+# the Metal side that turns shaders into pipelines). The shader cache (vk_pipeline_serialization.cpp)
+# and the Metal pipeline archive (mtl_pso_cache.mm) keep it and are rebuilt when another build
+# wrote them. It comes from the contents of the sources only: the x86-64 build (out/gpu) and the
+# arm64 one (out/gpu-arm64, whose host writes the caches) get the same value. Line ends do not
+# count, so a checkout with CRLF gives the same build as one with LF.
+# CMAKE_CONFIGURE_DEPENDS makes the build tool run CMake again when one of these files changes
+# (the value is recomputed without a manual reconfigure); file(CONFIGURE) leaves the header alone
+# when the value is the same, so only a real change recompiles what includes it.
+file(GLOB_RECURSE BB_SHADER_BUILD_SOURCES CONFIGURE_DEPENDS
+    shadps4/shader_recompiler/*
+    shadps4/video_core/amdgpu/regs*.h shadps4/video_core/amdgpu/pixel_format.h
+    shadps4/video_core/amdgpu/resource.h
+    shadps4/video_core/renderer_vulkan/vk_pipeline_*.cpp shadps4/video_core/renderer_vulkan/vk_pipeline_*.h
+    shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.*
+    shadps4/video_core/renderer_vulkan/vk_compute_pipeline.*
+    shadps4/video_core/renderer_vulkan/vk_shader_util.*
+    shadps4/video_core/renderer_metal/mtl_spirv_*
+    shadps4/video_core/renderer_metal/mtl_specialize.*
+    shadps4/video_core/renderer_metal/mtl_shader.*
+    shadps4/video_core/renderer_metal/mtl_compiled_shader.mm
+    shadps4/video_core/renderer_metal/mtl_pipeline_build.*
+    shadps4/video_core/renderer_metal/mtl_render_pipeline.*
+    shadps4/video_core/renderer_metal/vk_to_mtl.*
+    shadps4/common/serdes.h)
+list(SORT BB_SHADER_BUILD_SOURCES)
+set(BB_SHADER_BUILD_HASHES "")
+foreach(source IN LISTS BB_SHADER_BUILD_SOURCES)
+    file(READ "${source}" content)
+    string(REPLACE "\r" "" content "${content}")
+    file(RELATIVE_PATH name "${CMAKE_CURRENT_SOURCE_DIR}" "${source}")
+    string(SHA256 hash "${name}\n${content}")
+    string(APPEND BB_SHADER_BUILD_HASHES "${hash}\n")
+endforeach()
+string(SHA256 BB_SHADER_BUILD "${BB_SHADER_BUILD_HASHES}")
+string(SUBSTRING "${BB_SHADER_BUILD}" 0 16 BB_SHADER_BUILD)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${BB_SHADER_BUILD_SOURCES})
+file(CONFIGURE OUTPUT "${SHADER_INCLUDE}/video_core/shader_build.h"
+    CONTENT "#pragma once\n#define BB_SHADER_BUILD \"@BB_SHADER_BUILD@\"\n" @ONLY)
+list(LENGTH BB_SHADER_BUILD_SOURCES count)
+message(STATUS "Shader build ${BB_SHADER_BUILD} (from ${count} sources)")
 set(COMMON
     shadps4/common/error.cpp
     shadps4/common/io_file.cpp shadps4/common/native_clock.cpp shadps4/common/number_utils.cpp

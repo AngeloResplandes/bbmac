@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include "common/hash.h"
 #include "common/serdes.h"
 #include "core/emulator_settings.h"
@@ -12,6 +13,7 @@
 #include "video_core/cache_storage.h"
 #include "video_core/renderer_metal/mtl_pso_cache.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/shader_build.h"
 
 namespace Shader::Backend::SPIRV {
 int PreciseMode();
@@ -413,16 +415,29 @@ void PipelineCache::WarmUp() {
 
     Storage::DataBase::Instance().Open();
 
+    // bbport: the cache holds what one build's recompiler made, and the versions above are not
+    // raised with every change to it. A build that finds another build's cache in its folder
+    // would load that build's shaders (dark pictures, hundreds of "stale pipelines"). The shader
+    // build, a fingerprint of the sources that decide the cache (gpu/CMakeLists.txt, the same
+    // value in the x86-64 and arm64 builds), marks the build that wrote it; another build's
+    // cache, or one without a mark, is rebuilt and never loaded.
+    const std::string_view build{BB_SHADER_BUILD};
+    const auto start_cache = [&] {
+        Storage::DataBase::Instance().FinishPreload();
+        std::vector<u8> new_profile(sizeof(profile));
+        std::memcpy(new_profile.data(), &profile, sizeof(profile));
+        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
+                                           std::move(new_profile));
+        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "build",
+                                           std::vector<u8>(build.begin(), build.end()));
+    };
+
     // Check if cache is compatible
     std::vector<u8> profile_data{};
     Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
     if (profile_data.empty()) {
-        Storage::DataBase::Instance().FinishPreload();
-
-        profile_data.resize(sizeof(profile));
-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
-                                           std::move(profile_data));
+        std::printf("Pipeline cache: new, for shader build %s\n", BB_SHADER_BUILD);
+        start_cache();
         return;
     }
     if (profile_data.size() != sizeof(Shader::Profile)) {
@@ -439,11 +454,23 @@ void PipelineCache::WarmUp() {
         // Start a fresh cache for this build and GPU instead.
         LOG_WARNING(Render, "Pipeline cache isn't compatible with current system: rebuilding it");
         Storage::DataBase::Instance().Clear();
-        Storage::DataBase::Instance().FinishPreload();
-        profile_data.resize(sizeof(profile));
-        std::memcpy(profile_data.data(), &profile, sizeof(profile));
-        Storage::DataBase::Instance().Save(Storage::BlobType::ShaderProfile, "profile",
-                                           std::move(profile_data));
+        start_cache();
+        return;
+    }
+    std::vector<u8> build_data{};
+    Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "build", build_data);
+    const std::string cached_build(build_data.begin(), build_data.end());
+    if (cached_build != build) {
+        const std::string written_by =
+            cached_build.empty() ? "one without a shader build" : cached_build.substr(0, 32);
+        LOG_WARNING(Render,
+                    "Pipeline cache was written by another build ({}): rebuilding it for this one "
+                    "(shader build {})",
+                    written_by, build);
+        std::printf("Pipeline cache: written by another build (%s), rebuilt for shader build %s\n",
+                    written_by.c_str(), BB_SHADER_BUILD);
+        Storage::DataBase::Instance().Clear();
+        start_cache();
         return;
     }
 
@@ -486,11 +513,12 @@ void PipelineCache::WarmUp() {
             }
         });
 
-    std::printf("Pipeline cache: preloaded %u of %u pipelines in %.0f ms\n", num_pipelines,
-                num_total_pipelines,
+    std::printf("Pipeline cache: preloaded %u of %u pipelines in %.0f ms (shader build %s)\n",
+                num_pipelines, num_total_pipelines,
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                           warm_start)
-                    .count());
+                    .count(),
+                BB_SHADER_BUILD);
     // bbport: clear only for entries of an older format (a one-time migration). A pipeline that
     // fails to preload (e.g. a permutation index from another session) compiles when first
     // used; clearing for it wiped the whole cache every session (one such entry was always

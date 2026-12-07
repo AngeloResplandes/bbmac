@@ -242,3 +242,26 @@ primeiro início depois desta atualização.
 - [ ] Linha `Unknown data_format=... and num_format=..., using ...` ou `image format ... has no Metal texture
       format, using ...` no log: cada uma sai uma vez por formato. Anote qual formato e a cena; o jogo não
       deve parar.
+
+## Task 3.3
+
+Portados: `80b631e` e `2e887b8`. O `80b631e` (versões do cache acima das de qualquer release e nomes dos
+binários com a versão) não foi aplicado: as versões deste Mac (metadados 11, binário 8, chave de pipeline 8)
+ficam como estão e a impressão digital abaixo já limpa o cache de outro build. O `2e887b8` entrou com a
+impressão digital (`BB_SHADER_BUILD`, 16 hex, calculada em `gpu/CMakeLists.txt` só do conteúdo dos fontes do
+recompilador, dos registradores, das chaves de pipeline e do lado Metal que gera pipelines; o mesmo valor nos
+builds x86-64 e arm64). O arquivo de pipelines Metal (`pipelines.binaryarchive`) ganhou um arquivo
+`pipelines.binaryarchive.build` ao lado (o formato do Metal não tem espaço para a marca): sem ele, ou com outro
+build, o arquivo é descartado e refeito. Este primeiro início depois da atualização reconstrói os dois caches
+uma vez (o cache de shaders e o arquivo Metal não tinham a marca).
+
+- [ ] Rode o jogo duas vezes seguidas com `BB_DATA_DIR=$PWD/out/macdata` (sem apagar o cache entre elas). Na
+      primeira, `grep -i cache game.log` mostra `Pipeline cache: new, for shader build <16 hex>` (ou `written by
+      another build (one without a shader build)`) e, na do arquivo Metal, `Metal binary archive: written by
+      another build, rebuilt for shader build <o mesmo>` se havia um arquivo antigo. Na segunda, `Pipeline cache:
+      preloaded N of N pipelines ... (shader build <o mesmo>)` com N maior que 0 e nenhuma linha "another build".
+- [ ] Mude um comentário em qualquer arquivo de `gpu/shadps4/shader_recompiler/`, rode `bash build_macos.sh
+      --gpu-only` e `bash scripts/macos/build_gpu_arm64.sh` (sem reconfigurar na mão) e rode o jogo uma terceira
+      vez: o log diz `Pipeline cache: written by another build (<hex antigo>), rebuilt for shader build <hex
+      novo>` e `Metal binary archive: written by another build, rebuilt ...`, o hex novo difere do da segunda
+      rodada, e não aparece o erro `serdes.h:109`. Desfaça a mudança do comentário ao terminar.

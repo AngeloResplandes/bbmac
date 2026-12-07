@@ -20,11 +20,13 @@
 
 #include "common/assert.h"
 #include "common/logging/log.h"
+#include "video_core/cache_build_tag.h"
 #include "video_core/renderer_metal/mtl_device_impl.h"
 #include "video_core/renderer_metal/mtl_pso_cache.h"
 #include "video_core/renderer_metal/mtl_tessellation.h"
 #include "video_core/renderer_metal/vk_to_mtl.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/shader_build.h"
 
 // MTLGPUFamilyApple10 (M5) is declared from the macOS 26 SDK on; older SDKs (Xcode 16) use its
 // raw value so the port still builds there. The runtime check is the same either way.
@@ -260,7 +262,30 @@ PsoCache::PsoCache(Device& device_, std::filesystem::path cache_dir)
     @autoreleasepool {
         std::error_code ec;
         std::filesystem::create_directories(cache_dir, ec);
-        const bool exists = std::filesystem::exists(archive_path, ec);
+        bool exists = std::filesystem::exists(archive_path, ec);
+        // bbport: an archive another build wrote (or one from before the mark: no build file
+        // beside it) is not loaded: the pipelines in it came from another build's shaders.
+        // Metal's own file has no room for the mark, so it sits beside it (cache_build_tag.h);
+        // the build is the shader build of gpu/CMakeLists.txt, as for the shader cache.
+        if (exists) {
+            std::string written;
+            const auto check = CacheBuildTag::Verify(archive_path, BB_SHADER_BUILD, &written);
+            if (check != CacheBuildTag::Check::Match) {
+                LOG_WARNING(Render,
+                            "Metal binary archive {} was written by another build ({}): "
+                            "rebuilding it for this one (shader build {})",
+                            archive_path.string(),
+                            check == CacheBuildTag::Check::Missing || written.empty()
+                                ? "one without a shader build"
+                                : written,
+                            BB_SHADER_BUILD);
+                std::printf("Metal binary archive: written by another build, rebuilt for shader "
+                            "build %s\n",
+                            BB_SHADER_BUILD);
+                CacheBuildTag::Discard(archive_path);
+                exists = false;
+            }
+        }
         MTLBinaryArchiveDescriptor* descriptor = [MTLBinaryArchiveDescriptor new];
         if (exists) {
             descriptor.url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:archive_path.c_str()]];
@@ -389,6 +414,9 @@ bool PsoCache::WriteArchive() {
             if (!ok || ec) {
                 error = ok ? ec.message() : FirstLine(ns_error);
                 std::filesystem::remove(temp, ec);
+            } else if (!CacheBuildTag::Write(archive_path, BB_SHADER_BUILD)) {
+                // Without its mark the next start rebuilds the archive: not a usable write.
+                error = "the build file beside it could not be written";
             }
         }
     }

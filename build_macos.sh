@@ -208,6 +208,11 @@ if [[ ${1:-} == --test ]]; then
         -Wall -Wextra -Werror -Igpu/shim -Igpu/shadps4 -I"$ARM64_PREFIX/include" tests/test_vk_to_mtl_fallback.mm \
         gpu/shadps4/video_core/renderer_metal/vk_to_mtl.mm -framework Metal -framework Foundation -o out/vk-to-mtl-fallback-test
     out/vk-to-mtl-fallback-test
+    # The build mark beside the Metal pipeline archive: another build's (or an unmarked, or
+    # another layout's) archive is rejected (pure file logic, no device).
+    /usr/bin/clang++ -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c++20 -O2 -g \
+        -Wall -Wextra -Werror -Igpu/shadps4 tests/test_cache_build_tag.cpp -o out/cache-build-tag-test
+    out/cache-build-tag-test
     # Metal-native M3: scene targets (scaled copies, depth resample, stencil export) through the
     # linked arm64 library; again writing stencil one bit at a time.
     if [[ -f out/gpu-arm64/libbbgpu.dylib ]]; then
