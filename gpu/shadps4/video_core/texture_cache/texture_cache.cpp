@@ -22,6 +22,7 @@
 #include "video_core/texture_cache/host_compatibility.h"
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/texture_cache/tile_manager.h"
+#include "video_core/texture_cache/view_range.h"
 
 namespace VideoCore {
 
@@ -518,6 +519,31 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     return new_image_id;
 }
 
+/// bbport: a view never reaches past the image it resolved to. An overlap resolved to an
+/// existing image with fewer mips or layers (same address, another format or a smaller size),
+/// or a shader's constant mip index, left the descriptor's range beyond it: the barriers for
+/// the range asserted (image.cpp GetBarriers, after travelling to another area) and the Vulkan
+/// view was invalid. The first clamps are reported.
+static void ClampViewRange(TextureCache::ImageDesc& desc, const Image& image) {
+    auto& range = desc.view_info.range;
+    auto clamped = range;
+    if (!ClampRangeToImage(clamped, image.info.resources.levels, image.info.resources.layers)) {
+        return;
+    }
+    static std::atomic<u32> reported{0};
+    if (reported.fetch_add(1, std::memory_order_relaxed) < 8) {
+        std::printf("Texture cache: view mips %u+%u layers %u+%u clamped to image %#llx "
+                    "(%u mips, %u layers, %s; requested %s)\n",
+                    u32(range.base.level), u32(range.extent.levels), u32(range.base.layer),
+                    u32(range.extent.layers), (unsigned long long)image.info.guest_address,
+                    std::max<u32>(image.info.resources.levels, 1u),
+                    std::max<u32>(image.info.resources.layers, 1u),
+                    vk::to_string(image.info.pixel_format).c_str(),
+                    vk::to_string(desc.info.pixel_format).c_str());
+    }
+    range = clamped;
+}
+
 ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     const auto& info = desc.info;
     ASSERT(info.guest_address != 0);
@@ -559,6 +585,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         if (cached.view_slice > 0) {
             desc.view_info.range.base.layer = cached.view_slice;
         }
+        ClampViewRange(desc, image);
         return cached.image_id;
     }
 
@@ -642,6 +669,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     if (view_slice > 0) {
         desc.view_info.range.base.layer = view_slice;
     }
+    ClampViewRange(desc, image);
 
     cached = FindImageCacheEntry{
         .address = info.guest_address,

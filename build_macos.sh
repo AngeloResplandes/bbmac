@@ -149,6 +149,9 @@ if [[ ${1:-} == --test ]]; then
         # The buffer cache's range set (#162: Boost.ICL broke on Apple's libc++).
         cmake --build "${walker#*:}" --target range-set-test >/dev/null
         "${walker#*:}/range-set-test"
+        # The texture cache's view bound: a view never reaches past its image.
+        cmake --build "${walker#*:}" --target view-range-test >/dev/null
+        "${walker#*:}/view-range-test"
     done
     # Metal-native M1: Metal::Object, Device ticks and limits, Metal::Encoder (arm64, no window);
     # again under Metal's validation layer.

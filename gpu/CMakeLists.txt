@@ -439,6 +439,10 @@ add_executable(range-set-test EXCLUDE_FROM_ALL ../tests/test_range_set.cpp)
 target_include_directories(range-set-test PRIVATE shadps4)
 target_link_libraries(range-set-test PRIVATE Boost::headers)
 target_compile_options(range-set-test PRIVATE -UNDEBUG)
+# The texture cache's view bound (texture_cache/view_range.h, Supermedo/bloodborne_pc d259c2f).
+add_executable(view-range-test EXCLUDE_FROM_ALL ../tests/test_view_range.cpp)
+target_include_directories(view-range-test PRIVATE shadps4)
+target_compile_options(view-range-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 # bbport: BB_ARENA_LAYOUT=runs with real Metal (guest memory buffers per GPU run).
 add_executable(arena-layout-test EXCLUDE_FROM_ALL ../tests/test_arena_layout.cpp)
 target_include_directories(arena-layout-test PRIVATE shim shadps4 third_party/gcn/include)
