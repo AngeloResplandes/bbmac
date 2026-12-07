@@ -1091,6 +1091,74 @@ do {
     check(here.memoryGB > 0 && here.chip != "unknown" && !here.chip.isEmpty, "this Mac: \(here.description)")
 }
 
+// Recommendation: the capacity formula and the chosen profile (docs/DESIGN_RECOMMENDED_SETTINGS.md).
+do {
+    func mac(_ chip: String, _ cores: Int?, _ gb: Int) -> MacHardware { MacHardware(chip: chip, gpuCores: cores, memoryGB: gb) }
+    func expect(_ p: RecommendedProfile, _ output: PixelSize, _ upscaler: Upscaler, _ preset: Int, _ cap: FrameCap,
+                _ what: String, line: Int = #line) {
+        check(p.output == output && p.upscaler == upscaler && p.preset == preset && p.frameCap == cap,
+              "\(what): got \(p.summary)", line: line)
+    }
+    let m5 = Recommendation.profile(for: mac("Apple M5", 8, 16), display: PixelSize(2560, 1664))
+    expect(m5, PixelSize(1280, 720), .metalfx, 1, .fps60, "M5 MacBook Air")
+    check(m5.basis == .estimated && !m5.belowMinimum, "M5: estimated")
+    expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(3456, 2234)),
+           PixelSize(3456, 1944), .metalfx, 3, .fps60, "M4 Max on its own display")
+    expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(1920, 1200)),
+           PixelSize(1920, 1080), .metalfx, 1, .fps60, "output fits the display")
+    expect(Recommendation.profile(for: mac("Apple M1", 8, 8), display: nil),
+           PixelSize(1280, 720), .metalfx, 1, .fps30, "M1 8 GB: 30 FPS")
+    expect(Recommendation.profile(for: mac("Apple M3 Pro", 18, 18), display: nil),
+           PixelSize(1920, 1080), .metalfx, 2, .fps60, "M3 Pro 18 GB")
+    expect(Recommendation.profile(for: mac("Apple M2 Ultra", 76, 192), display: PixelSize(3840, 2160)),
+           PixelSize(3456, 1944), .metalfx, 2, .fps60, "M2 Ultra")
+    expect(Recommendation.profile(for: mac("Apple M3 Max", nil, 36), display: nil),
+           PixelSize(2560, 1440), .metalfx, 3, .fps60, "no GPU core count: the variant's default")
+    expect(Recommendation.profile(for: mac("Apple M7", 8, 16), display: nil),
+           PixelSize(1280, 720), .metalfx, 1, .fps60, "a newer chip: the newest known factor")
+    check(abs(Recommendation.estimatedCapacity(mac("Apple M5", 8, 16)) - 30.24) < 0.001, "M5 capacity")
+    check(abs(Recommendation.estimatedCapacity(mac("Intel(R) Core(TM) i9", nil, 16)) - 16.8) < 0.001, "no generation: factor 1")
+
+    let bm = Recommendation.benchmarkMegapixels
+    expect(Recommendation.profile(capacity: 75 * bm, memoryGB: 16, display: nil, basis: .estimated),
+           PixelSize(1920, 1080), .off, 0, .fps60, "fast enough for native 1080p")
+    expect(Recommendation.profile(capacity: 40 * bm, memoryGB: 16, display: nil, basis: .estimated),
+           PixelSize(1920, 1080), .metalfx, 1, .fps60, "1080p MetalFX Quality")
+    let slow = Recommendation.profile(capacity: 5, memoryGB: 16, display: nil, basis: .estimated)
+    expect(slow, PixelSize(1280, 720), .metalfx, 1, .fps30, "nothing fits: the floor")
+    check(slow.belowMinimum, "below the minimum")
+    check(Recommendation.measuredCapacity(throughputFPS: 50) == 50 * bm, "measured capacity")
+
+    check(Recommendation.maxOutput(memoryGB: 8) == PixelSize(1280, 720) && Recommendation.maxOutput(memoryGB: 16) == PixelSize(1920, 1080)
+          && Recommendation.maxOutput(memoryGB: 24) == PixelSize(1920, 1080) && Recommendation.maxOutput(memoryGB: 32) == PixelSize(3840, 2160),
+          "memory limits")
+    check(Recommendation.memoryNote(memoryGB: 8)?.contains("untested") == true, "8 GB note")
+    check(Recommendation.memoryNote(memoryGB: 16)?.contains("1080p") == true, "16 GB note")
+    check(Recommendation.memoryNote(memoryGB: 32) == nil, "no note at 32 GB")
+
+    check(m5.summary == "1280 × 720, MetalFX Quality, 60 FPS cap", "summary: \(m5.summary)")
+    check(Recommendation.profile(capacity: 75 * bm, memoryGB: 16, display: nil, basis: .estimated).summary
+          == "1920 × 1080, native, 60 FPS cap", "native summary")
+    check(m5.changes(from: GameSettings()) == ["Output resolution: 1920 × 1080 → 1280 × 720", "Upscaler: Off → MetalFX",
+                                               "Quality: Native AA → Quality"], "changes: \(m5.changes(from: GameSettings()))")
+    var mine = GameSettings()
+    mine.ultrawide = true
+    mine.gameTiming = .variable
+    mine.textureCompression = false
+    mine.frameCap = .fps120
+    mine.effects["effect_dof"] = false
+    mine.mouseSensitivity = 3
+    check(m5.changes(from: mine).contains("Ultrawide or 16:10: on → off") && m5.changes(from: mine).contains("Frame rate cap: 120 → 60")
+          && m5.changes(from: mine).contains("Game timing: Variable → Fixed steps")
+          && m5.changes(from: mine).contains("Texture compression: off → on"), "changes list the other fields")
+    m5.apply(to: &mine)
+    check(mine.output == PixelSize(1280, 720) && mine.upscaler == .metalfx && mine.preset == 1 && mine.frameCap == .fps60,
+          "apply: display fields")
+    check(!mine.ultrawide && mine.gameTiming == .fixed && mine.textureCompression, "apply: wide off, fixed timing, compression on")
+    check(mine.effects["effect_dof"] == false && mine.mouseSensitivity == 3, "apply leaves effects and controls alone")
+    check(m5.changes(from: mine).isEmpty, "no changes after apply")
+}
+
 if failures > 0 {
     print("FAIL: launcher model, \(failures) failed")
     exit(1)
