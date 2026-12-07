@@ -21,6 +21,26 @@ Each item: what was done for now, what the refinement is, and where it lives.
 
 ## 1. Stability
 
+- **PC bac9cca (page_manager part): a draw-preparation worker's fault on a GPU-written page is not
+  reachable here; evaluated 2026-12-07, not applied.** Evaluated from Supermedo/bloodborne_pc
+  bac9cca: its `page_manager.cpp` hunk makes `GuestFaultSignalHandler` return false for a non-GPU
+  thread with `runtime_fault_recover` set, so a worker that faults on a GPU-written page goes back
+  to its recovery point instead of draining the draw pipe (a wait on the GPU thread while holding
+  the shader cache lock). Workers do exist here and are on by default in the host (`DefaultWorkerCount`,
+  `vk_draw_prep.cpp:51-57`; `BB_PREP_WORKERS=0` turns them off), with a recovery point at
+  `vk_pipeline_cache.cpp:882`. But the trigger needs a protected page in the worker's own
+  address space, and the host never has one: `AddressSpace::Protect` (`gpu/shim/bbgpu.cpp:176`)
+  only sends a `BBGPU_REC_PROTECT` message (`host/host_runtime.c:286`), which `bb-probe` applies to
+  the game's view (`bbport_split.cpp:82-98`); the host's views stay writable (DESIGN_NATIVE_GPU_PROCESS.md
+  "page protection"). A game-side fault on such a page is relayed (`bbgpu.cpp:592-598`,
+  `RelayFault`) and never runs in a worker. The only worker faults in the host are stale or unmapped
+  pointers (`host/main.c:74-86` runs `bbgpu_handle_fault`, then the recovery point); that path
+  still reaches `Rasterizer::ReadMemory` (`vk_rasterizer.cpp:3307-3310`), which drains the draw
+  pipe before its `IsMapped` check, so it is a theoretical cousin of the PC freeze, but nothing has
+  shown it. It would apply if host views ever get protected (zero-copy / M7 host-side tracking) or a
+  hang dump shows a prep worker inside `DrainDrawPipe` from the fault handler; the fix then is the
+  same early `return false` guarded by `runtime_fault_recover`. Cheaper alternative if that
+  happens: check `IsMapped` before the drain in `ReadMemory`.
 - **Long sessions hang (#127, #139): fixed in 0.5.14 (2026-11-06).**
   Occlusion query dumps were written before the game's DMA_DATA clear of the same block (it runs
   in order with the draws), so no query ever completed and the pending list filled the frame
