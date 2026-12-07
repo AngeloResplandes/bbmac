@@ -23,6 +23,8 @@ FPS_PRESETS={'30':[],'60':['60 FPS++'],'90':['90 FPS++','Sprint Fix (High FPS)']
 # Ported from Supermedo/bloodborne_pc 0ae6969 and scripts/patches.py FIXES.
 FIXES=['Larger Frame Heaps','More Render Commands','NPC Talk Crash Fix','Laurence Cutscene Hang Fix',
        'Black Clear Colour']
+# Effects in 1/60 s steps (effect_time.py) only matter above 60 FPS: the other presets keep the PS4 stepping.
+EFFECT_TIME_PRESETS=('Uncap FPS++','90 FPS++')
 # Upscaler presets (bbport.ini "preset", the in-game menu): output / render size ratio. The game
 # then renders at 1920x1080 / ratio and the port's temporal upscaler restores the output size.
 OUTPUT_SIZE=(1920,1080)
@@ -460,16 +462,17 @@ def compile_external(selected, segments, audit=None):
 def code_patch_writes(elf, names, settings, audit):
     """The port's own code patches (Supermedo/bloodborne_pc), each checked against the 1.09
     bytes it replaces and skipped with a log line otherwise. Order matters: cloth.py reads
-    cloth_time.py's steady time."""
+    cloth_time.py's steady time. Switches: BB_CLOTH_TIME,
+    BB_STEADY_CLOTH, BB_FOLIAGE_TIME, BB_AIR_DRAG, BB_EFFECT_TIME (=0 turns each off)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cave
     writes = []
     def image(start, end):
         return eboot_bytes(elf, start, end)
-    def add(label, module, **kwargs):
+    def add(label, module, overrides=(), **kwargs):
         try:
             module.check_original(image)
-            writes.extend(audit.add(label, module.code_writes(**kwargs)))
+            writes.extend(audit.add(label, module.code_writes(**kwargs), overrides))
             names.append(label)
             return True
         except ValueError as error:
@@ -485,6 +488,16 @@ def code_patch_writes(elf, names, settings, audit):
     if steady and settings.get('steady_cloth', '1') != '0' and os.environ.get('BB_STEADY_CLOTH') != '0':
         import cloth
         add('Steady cloth', cloth)
+    if os.environ.get('BB_FOLIAGE_TIME') != '0':
+        import foliage_time
+        add('Plant sway time', foliage_time)
+    if os.environ.get('BB_AIR_DRAG') != '0':
+        import air_drag
+        add('Jumps as at 30 FPS', air_drag)
+    if any(p in names for p in EFFECT_TIME_PRESETS) and os.environ.get('BB_EFFECT_TIME') != '0':
+        import effect_time
+        # It replaces Uncap FPS++'s own bytes in the effect update (0x1F77CEC..0x1F77D10, 0x1F77D48) on purpose.
+        add('Effects in 1/60 s steps', effect_time, overrides=('Uncap FPS++',), measured='Uncap FPS++' in names)
     return writes
 
 

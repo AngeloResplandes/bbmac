@@ -60,3 +60,30 @@ Conferir:
       balançar de forma diferente (mais rápida/nervosa) e chutar nos engasgos.
 - [ ] `BB_STEADY_CLOTH=0` (ou `steady_cloth=0` no bbport.ini) tira só `Steady cloth`; `BB_CODE_PATCHES=0` tira os dois.
 - [ ] Registrar o resultado (e a comparação) em `docs/FINDINGS.md`.
+
+## Task 1.4
+
+Três patches de código novos, aplicados em todo lançamento a menos que desligados: "Plant sway time"
+(`BB_FOLIAGE_TIME=0` desliga), "Jumps as at 30 FPS" (`BB_AIR_DRAG=0`) e "Effects in 1/60 s steps"
+(`BB_EFFECT_TIME=0`; só com `Uncap FPS++` ou `90 FPS++`). Eles precisam ser conferidos no jogo.
+
+Configurar `out/macdata/bbport.ini` com `fps_cap=120` e `game_timing=variable` (frame rate sem limite). Rodar
+(scratch data, nunca os saves reais de `~/Library/Application Support/Bloodborne`):
+
+```bash
+BB_DATA_DIR=$PWD/out/macdata BB_GAME_DIR=$GAME bash run.sh 2>&1 | tee out/foliage-air-effects.log
+```
+
+Conferir:
+
+- [ ] A linha `Patches: FPS preset ...` lista `Plant sway time` e `Jumps as at 30 FPS` (e `Effects in 1/60 s steps`
+      com `Uncap FPS++`/`90 FPS++`), sem linha `skipped` nem de conflito de patch.
+- [ ] Pulo: com `fps_cap=120` e sem limite, pular do parapeito atrás da primeira lanterna de Central Yharnam. O
+      alcance deve ficar parecido com o de 30 FPS (o docstring do `air_drag.py` registra 5,9 m a 30 FPS contra
+      3,1 m sem o patch a 120). Comparar com `BB_AIR_DRAG=0`: o pulo deve ficar bem mais curto.
+- [ ] Ebrietas (se houver um save nela): `BB_FRAME_STATS=1` sem limite; o número de draws no pico deve ficar
+      perto do de 60 FPS++, não 5 a 6 vezes maior. Comparar com `BB_EFFECT_TIME=0`: sem o patch os draws sobem.
+- [ ] Plantas no Hunter's Dream: balançam no mesmo ritmo a 60 e a 120 FPS. Comparar com `BB_FOLIAGE_TIME=0`: sem o
+      patch o balanço acompanha o frame rate.
+- [ ] `fps=60` (`60 FPS++`) não lista `Effects in 1/60 s steps`.
+- [ ] Registrar os resultados (e as comparações) em `docs/FINDINGS.md`.

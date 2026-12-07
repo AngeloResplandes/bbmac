@@ -51,39 +51,72 @@ class CaveTest(unittest.TestCase):
 
 
 class CodePatchWiringTest(unittest.TestCase):
-    def test_cloth_writes_stay_in_their_caves_and_do_not_overlap(self):
-        import cloth
-        import cloth_time
-        writes = cloth_time.code_writes() + cloth.code_writes()
-        spans = sorted((at, at + len(data)) for at, data in writes)
-        for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
-            self.assertLessEqual(a1, b0, f'{a0:#x}..{a1:#x} overlaps {b0:#x}..{b1:#x}')
+    def all_modules_writes(self):
+        import air_drag, cloth, cloth_time, effect_time, foliage_time
+        return [(cloth_time, cloth_time.code_writes()), (cloth, cloth.code_writes()),
+                (foliage_time, foliage_time.code_writes()), (air_drag, air_drag.code_writes()),
+                (effect_time, effect_time.code_writes(measured=True)),
+                (effect_time, effect_time.code_writes(measured=False))]
+
+    def test_all_code_patch_writes_are_disjoint(self):
+        for measured in (True, False):
+            import air_drag, cloth, cloth_time, effect_time, foliage_time
+            writes = (cloth_time.code_writes() + cloth.code_writes() + foliage_time.code_writes() +
+                      air_drag.code_writes() + effect_time.code_writes(measured=measured))
+            spans = sorted((at, at + len(data)) for at, data in writes)
+            for (a0, a1), (b0, b1) in zip(spans, spans[1:]):
+                self.assertLessEqual(a1, b0, f'{a0:#x}..{a1:#x} overlaps {b0:#x}..{b1:#x}')
+
+    def test_effect_time_only_with_fast_presets(self):
+        self.assertEqual(patches.EFFECT_TIME_PRESETS, ('Uncap FPS++', '90 FPS++'))
 
     def test_writes_lie_in_caves_data_tail_or_call_sites(self):
+        import air_drag
         import cloth
         import cloth_time
+        import effect_time
+        import foliage_time
         self.assertLessEqual(cave.CAVE, cloth_time.CAVE)
         self.assertLessEqual(cloth_time.CAVE_END, cloth_time.MORE)
         self.assertLessEqual(cloth_time.MORE_END, cave.CAVE_END)
         self.assertLessEqual(cave.CAVE, cloth.CAVE)
         self.assertLessEqual(cloth.CODE_END, cave.CAVE_END)
         self.assertLessEqual(cloth_time.CAVE_END, cloth.CAVE)
+        # The new caves lie inside the Mac cave and do not overlap each other or the cloth caves.
+        own = {'cloth_time': [(cloth_time.CAVE, cloth_time.CAVE_END), (cloth_time.MORE, cloth_time.MORE_END)],
+               'cloth': [(cloth.CAVE, cloth.CODE_END)],
+               'foliage_time': [(foliage_time.CAVE, foliage_time.CAVE_END)],
+               'air_drag': [(air_drag.CAVE, air_drag.CAVE_END)],
+               'effect_time': [(effect_time.CAVE, effect_time.CAVE_END)]}
+        for name in ('foliage_time', 'air_drag', 'effect_time'):
+            for lo, hi in own[name]:
+                self.assertLessEqual(cave.CAVE, lo, name)
+                self.assertLessEqual(hi, cave.CAVE_END, name)
+        ranges = sorted((lo, hi, name) for name, spans in own.items() for lo, hi in spans)
+        for (a0, a1, an), (b0, b1, bn) in zip(ranges, ranges[1:]):
+            self.assertLessEqual(a1, b0, f'{an} {a0:#x}..{a1:#x} overlaps {bn} {b0:#x}..{b1:#x}')
         sites = [(cloth_time.SITE, len(cloth_time.SITE_BYTES)), (cloth.SITE, len(cloth.SITE_BYTES)),
-                 (cloth.BEND, len(cloth.BEND_BYTES)), (cloth.BATCH, len(cloth.BATCH_BYTES))]
+                 (cloth.BEND, len(cloth.BEND_BYTES)), (cloth.BATCH, len(cloth.BATCH_BYTES)),
+                 (foliage_time.STORE, len(foliage_time.STORE_BYTES)), (foliage_time.KEPT, len(foliage_time.KEPT_BYTES)),
+                 (air_drag.SITE, len(air_drag.SITE_BYTES)),
+                 (effect_time.SITE, effect_time.SITE_END - effect_time.SITE),
+                 (effect_time.BRANCH, effect_time.CALL - effect_time.BRANCH)]
         caves = [(cave.CAVE, cave.CAVE_END)]
         data = [(cloth.STATE, cloth.STATE + 16), (cloth_time.STEADY, cloth_time.STEADY + 8)]
         sites = [(at, at + size) for at, size in sites]
-        for module in (cloth_time, cloth):
-            for at, blob in module.code_writes():
+        for module, writes in self.all_modules_writes():
+            for at, blob in writes:
                 end = at + len(blob)
                 self.assertTrue(any(lo <= at and end <= hi for lo, hi in caves + data + sites),
                                 f'{module.__name__} write {at:#x}..{end:#x} is outside the caves, data tail and sites')
         self.assertFalse(any(lo < cave.CAVE_END and cave.CAVE < hi for lo, hi in sites))
+        # effect_time keeps its accumulator in the data segment's unused tail, past cloth_time's.
+        self.assertGreaterEqual(effect_time.ACCUMULATED, cloth_time.STEADY + 8)
 
     def test_code_patch_writes_is_wired(self):
         self.assertTrue(callable(patches.code_patch_writes))
 
-    def test_cloth_writes_avoid_mac_runtime_hooks(self):
+    def test_code_writes_avoid_mac_runtime_hooks(self):
         # Mirrors hooks[] and the timed-wait call in src/runtime_hooks.c: (offset, size, name).
         # It must be updated whenever a hook is added there. runtime_patch_conflict refuses a
         # patch set that changes these bytes; this check is stricter than the runtime, which
@@ -97,56 +130,128 @@ class CodePatchWiringTest(unittest.TestCase):
             (0xe453b0, 14, 'linear heap allocate'),
             (0x2483ec1 - 0x400000, 5, 'timed condition wait call'),
         ]
-        import cloth
-        import cloth_time
-        for at, data in cloth_time.code_writes() + cloth.code_writes():
-            for offset, size, name in protected:
-                self.assertFalse(at < offset + size and offset < at + len(data),
-                                 f'write {at:#x}+{len(data)} overlaps hook {name} at {offset:#x}')
+        for module, writes in self.all_modules_writes():
+            for at, data in writes:
+                for offset, size, name in protected:
+                    self.assertFalse(at < offset + size and offset < at + len(data),
+                                     f'{module.__name__} write {at:#x}+{len(data)} overlaps hook {name} at {offset:#x}')
 
 
-def stub_eboot(code_end=None):
-    """An ELF whose one code segment ends at cave.CODE_END and holds the original bytes at the
-    sites the cloth patches check (hard-coded from the 1.09 eboot; CI has no game files)."""
-    image = bytearray(0x774000)
-    image[0x76E384:0x76E389] = bytes.fromhex('c5fa114588')
-    image[0x773E77:0x773E80] = bytes.fromhex('c4c27918850c010000')
-    image[0x7387F4:0x7387FE] = bytes.fromhex('c4e2791841f2c5b859c0')
-    image[0x738645:0x73864F] = bytes.fromhex('c5fa1071f2c4c14a5930')
-    return tiny_elf([(0, bytes(image), code_end or cave.CODE_END)])
+_STUB_IMAGE = None
+
+
+def stub_image():
+    """The 1.09 eboot image with the original bytes at the sites the code patches check
+    (hard-coded; CI has no game files). Built once."""
+    global _STUB_IMAGE
+    if _STUB_IMAGE is None:
+        image = bytearray(0x2316000)
+        image[0x76E384:0x76E389] = bytes.fromhex('c5fa114588')
+        image[0x773E77:0x773E80] = bytes.fromhex('c4c27918850c010000')
+        image[0x7387F4:0x7387FE] = bytes.fromhex('c4e2791841f2c5b859c0')
+        image[0x738645:0x73864F] = bytes.fromhex('c5fa1071f2c4c14a5930')
+        # foliage_time: STORE and KEPT
+        image[0x2313DBF:0x2313DC7] = bytes.fromhex('c5f8298590feffff')
+        image[0x2315D79:0x2315D81] = bytes.fromhex('c57a102deb406102')
+        # air_drag: SITE
+        image[0x1A4ABCA:0x1A4ABD2] = bytes.fromhex('c5f85905de09ec02')
+        # effect_time: SITE..SITE_END and BRANCH..CALL
+        image[0x1F77CEA:0x1F77D10] = bytes.fromhex(
+            '7524488d3d76369c02488d15c3369c02488d0de0349c02beb100000031c0e8a3d81300498b07')
+        image[0x1F77D48:0x1F77D52] = bytes.fromhex('7508c5fa10051e149b02')
+        _STUB_IMAGE = bytes(image)
+    return _STUB_IMAGE
+
+
+def stub_eboot(code_end=None, image=None):
+    """An ELF whose one code segment ends at cave.CODE_END."""
+    return tiny_elf([(0, image or stub_image(), code_end or cave.CODE_END)])
 
 
 class CodePatchWritesTest(unittest.TestCase):
-    def run_writes(self, elf=None, settings=None, env=None):
-        env = {'BB_CLOTH_TIME': '', 'BB_STEADY_CLOTH': '', **(env or {})}
-        names, stderr = [], io.StringIO()
+    def run_writes(self, elf=None, settings=None, env=None, names=None, audit=None):
+        env = {'BB_CLOTH_TIME': '', 'BB_STEADY_CLOTH': '', 'BB_FOLIAGE_TIME': '', 'BB_AIR_DRAG': '',
+               'BB_EFFECT_TIME': '', **(env or {})}
+        names, stderr = list(names or []), io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(stderr), \
                 contextlib.redirect_stdout(io.StringIO()):
-            writes = patches.code_patch_writes(elf or stub_eboot(), names, settings or {}, patches.PatchAudit())
+            writes = patches.code_patch_writes(elf or stub_eboot(), names, settings or {}, audit or patches.PatchAudit())
         return writes, names, stderr.getvalue()
 
-    def test_default_applies_both_in_order(self):
+    def test_default_applies_all_in_order(self):
         writes, names, log = self.run_writes()
-        self.assertEqual(names, ['Steady cloth time', 'Steady cloth'])
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS'])
         self.assertTrue(writes)
         self.assertEqual(log, '')
 
     def test_steady_cloth_switches_drop_only_cloth(self):
         for settings, env in (({'steady_cloth': '0'}, None), ({}, {'BB_STEADY_CLOTH': '0'})):
             writes, names, _ = self.run_writes(settings=settings, env=env)
-            self.assertEqual(names, ['Steady cloth time'])
+            self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS'])
             self.assertTrue(writes)
 
-    def test_cloth_time_off_drops_both(self):
-        writes, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0'})
-        self.assertEqual((writes, names), ([], []))
+    def test_cloth_time_off_drops_only_the_cloth_pair(self):
+        _, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0'})
+        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS'])
+
+    def test_foliage_time_off(self):
+        _, names, _ = self.run_writes(env={'BB_FOLIAGE_TIME': '0'})
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS'])
+
+    def test_air_drag_off(self):
+        _, names, _ = self.run_writes(env={'BB_AIR_DRAG': '0'})
+        self.assertEqual(names, ['Steady cloth time', 'Steady cloth', 'Plant sway time'])
+
+    def test_all_switches_off_gives_nothing(self):
+        writes, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0', 'BB_FOLIAGE_TIME': '0', 'BB_AIR_DRAG': '0',
+                                                'BB_EFFECT_TIME': '0'}, names=['Uncap FPS++'])
+        self.assertEqual((writes, names), ([], ['Uncap FPS++']))
+
+    def test_effect_time_follows_the_fast_presets(self):
+        full = ['Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS', 'Effects in 1/60 s steps']
+        for preset in ('Uncap FPS++', '90 FPS++'):
+            writes, names, log = self.run_writes(names=[preset, 'Sprint Fix (High FPS)'])
+            self.assertEqual(names, [preset, 'Sprint Fix (High FPS)'] + full)
+            self.assertEqual(log, '')
+        for given in ([], ['60 FPS++'], ['Sprint Fix (High FPS)']):
+            _, names, _ = self.run_writes(names=given)
+            self.assertNotIn('Effects in 1/60 s steps', names)
+
+    def test_effect_time_may_replace_uncap_fps_bytes_but_nothing_else(self):
+        import effect_time
+        # Uncap FPS++ writes its own bytes into the block effect_time rewrites: allowed.
+        audit = patches.PatchAudit()
+        audit.add('Uncap FPS++', [(effect_time.SITE + 2, b'\x00\x00'), (effect_time.BRANCH, b'\xeb')])
+        _, names, log = self.run_writes(names=['Uncap FPS++'], audit=audit)
+        self.assertIn('Effects in 1/60 s steps', names)
+        self.assertEqual(log, '')
+        # Any other patch writing different bytes there is still a conflict.
+        audit = patches.PatchAudit()
+        audit.add('Other patch', [(effect_time.SITE + 2, b'\x00\x00')])
+        _, names, log = self.run_writes(names=['Uncap FPS++'], audit=audit)
+        self.assertNotIn('Effects in 1/60 s steps', names)
+        self.assertIn('conflicts with Other patch', log)
+
+    def test_effect_time_off(self):
+        _, names, _ = self.run_writes(names=['90 FPS++'], env={'BB_EFFECT_TIME': '0'})
+        self.assertEqual(names, ['90 FPS++', 'Steady cloth time', 'Steady cloth', 'Plant sway time',
+                                 'Jumps as at 30 FPS'])
+
+    def test_effect_time_is_measured_only_with_uncap(self):
+        import effect_time
+        for preset, measured in (('Uncap FPS++', True), ('90 FPS++', False)):
+            with mock.patch.object(effect_time, 'code_writes', wraps=effect_time.code_writes) as spy:
+                self.run_writes(names=[preset])
+            spy.assert_called_once_with(measured=measured)
+        # Both variants stay on the original bytes the stub carries.
+        self.assertNotEqual(effect_time.code_writes(measured=True), effect_time.code_writes(measured=False))
 
     def test_wrong_bytes_skip_both_with_a_log_line(self):
         elf = bytearray(stub_eboot())
         at = elf.index(bytes.fromhex('c5fa114588'))
         elf[at] ^= 0xFF
         writes, names, log = self.run_writes(elf=bytes(elf))
-        self.assertEqual((writes, names), ([], []))
+        self.assertEqual(names, ['Plant sway time', 'Jumps as at 30 FPS'])
         self.assertIn('Patches: Steady cloth time: unexpected code', log)
         self.assertIn('steady cloth time skipped', log)
 
@@ -154,12 +259,27 @@ class CodePatchWritesTest(unittest.TestCase):
         elf = bytearray(stub_eboot())
         elf[elf.index(bytes.fromhex('c4c27918850c010000'))] ^= 0xFF
         writes, names, log = self.run_writes(elf=bytes(elf))
-        self.assertEqual(names, ['Steady cloth time'])
+        self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS'])
         self.assertIn('steady cloth skipped', log)
 
+    def test_wrong_bytes_skip_each_new_patch_alone(self):
+        for original, label, expected in (
+                ('c5f8298590feffff', 'plant sway time', ['Steady cloth time', 'Steady cloth', 'Jumps as at 30 FPS']),
+                ('c5f85905de09ec02', 'jumps as at 30 fps', ['Steady cloth time', 'Steady cloth', 'Plant sway time'])):
+            elf = bytearray(stub_eboot())
+            elf[elf.index(bytes.fromhex(original))] ^= 0xFF
+            _, names, log = self.run_writes(elf=bytes(elf))
+            self.assertEqual(names, expected)
+            self.assertIn(f'{label} skipped', log)
+        elf = bytearray(stub_eboot())
+        elf[elf.index(bytes.fromhex('7508c5fa10051e149b02'))] ^= 0xFF
+        _, names, log = self.run_writes(elf=bytes(elf), names=['90 FPS++'])
+        self.assertNotIn('Effects in 1/60 s steps', names)
+        self.assertIn('effects in 1/60 s steps skipped', log)
+
     def test_unexpected_segment_layout_returns_nothing(self):
-        writes, names, log = self.run_writes(elf=stub_eboot(cave.CODE_END + 0x10))
-        self.assertEqual((writes, names), ([], []))
+        writes, names, log = self.run_writes(elf=stub_eboot(cave.CODE_END + 0x10), names=['90 FPS++'])
+        self.assertEqual((writes, names), ([], ['90 FPS++']))
         self.assertIn('Patches: Code caves: unexpected code segment layout; code patches skipped', log)
 
 
