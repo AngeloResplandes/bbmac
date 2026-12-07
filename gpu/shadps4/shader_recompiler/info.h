@@ -221,6 +221,18 @@ struct Info : InfoPersistent {
     /// game leaves some unused ones null (#74: a vertex table during the Ebrietas fight).
     static constexpr VAddr MinTableAddress = 0x10000;
 
+    /// bbport: the table pointer in user data register ptr_index is null (see ReadUdReg).
+    bool UdPointerNull(u32 ptr_index) const noexcept {
+        const auto ud = UserData();
+        if (ptr_index == IR::NumScalarRegs || ptr_index >= ud.size() ||
+            sizeof(VAddr) > (ud.size() - ptr_index) * sizeof(u32)) {
+            return false;
+        }
+        VAddr base;
+        std::memcpy(&base, ud.data() + ptr_index, sizeof(base));
+        return (base & 0xFFFFFFFFFFFFULL) < MinTableAddress;
+    }
+
     template <typename T>
     T ReadUdReg(u32 ptr_index, u32 dword_offset) const noexcept {
         T data{};
