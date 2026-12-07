@@ -961,6 +961,7 @@ void TextureCache::RegisterImage(ImageId image_id) {
     image.flags |= ImageFlagBits::Registered;
     ++registry_generation;
     total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
+    image_bytes += image.info.guest_size;
     image.lru_id = lru_cache.Insert(image_id, gc_tick);
     image.lru_touched_tick = gc_tick;
     ForEachPage(image.info.guest_address, image.info.guest_size,
@@ -975,6 +976,7 @@ void TextureCache::UnregisterImage(ImageId image_id) {
     ++registry_generation;
     lru_cache.Free(image.lru_id);
     total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
+    image_bytes -= image.info.guest_size;
     ForEachPage(image.info.guest_address, image.info.guest_size, [this, image_id](u64 page) {
         const auto page_it = page_table.find(page);
         if (page_it == nullptr) {
@@ -1162,9 +1164,12 @@ void TextureCache::GarbageCollectImages() {
             critical_gc_memory = base_mem / 100 * crit_pct;
             if (!marks_logged && layout != 0) {
                 marks_logged = true;
-                std::printf("Texture budget: resident buffers charged as %.0f MiB (%.0f resident, "
-                            "%s); marks %.0f / %.0f / %.0f MiB\n",
-                            charged / 1048576.0, resident / 1048576.0,
+                // bbport: with the budget, so a player's log tells where eviction starts on
+                // that Mac (Supermedo/bloodborne_pc 4009083 logs its marks the same way).
+                std::printf("Texture budget: %.0f MiB, resident buffers charged as %.0f MiB "
+                            "(%.0f resident, %s); marks %.0f / %.0f / %.0f MiB "
+                            "(collect / pressure / critical)\n",
+                            budget / 1048576.0, charged / 1048576.0, resident / 1048576.0,
                             live_reference ? "BB_GC_RESIDENT_REF=live"
                                            : "the guest memory buffers as the previous layout",
                             trigger_gc_memory / 1048576.0, pressure_gc_memory / 1048576.0,
@@ -1213,9 +1218,21 @@ void TextureCache::GarbageCollectImages() {
     u32 visited = 0;
     u32 sync_downloads_this_pass = 0;
 
+    // bbport: a mark counts only where evicting textures can bring the usage under it, at most
+    // half of them (Supermedo/bloodborne_pc 4009083). On 8 GB PC cards the game's other memory
+    // alone sat over the pressure mark, the usage hardly fell with what was evicted, and every
+    // texture unused for 5 s went and was uploaded again all session: 1200-3000 a minute in the
+    // players' logs. The usage here is all of Metal's allocations but the resident buffers, so a
+    // small Mac can sit there too. There the idle rule goes on (unused for BB_GC_IDLE_SECONDS).
+    // BbToggle::GcRelievable set: every mark counts, as before.
+    const auto relievable = [&](u64 mark) {
+        return BbToggle::Disabled(BbToggle::GcRelievable) ||
+               total_used_memory - mark < image_bytes / 2;
+    };
     const auto configure = [&](bool allow_aggressive) {
-        pressured = total_used_memory >= pressure_gc_memory;
-        aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
+        pressured = total_used_memory >= pressure_gc_memory && relievable(pressure_gc_memory);
+        aggresive = allow_aggressive && total_used_memory >= critical_gc_memory &&
+                    relievable(critical_gc_memory);
         if (aggresive) {
             below_tick = critical_tick;
             num_deletions = 16;
@@ -1306,6 +1323,18 @@ void TextureCache::GarbageCollectImages() {
                         (unsigned long long)gc_kept, (unsigned long long)(gc_kept_bytes >> 20));
             gc_report_time = now;
             gc_evictions = gc_downloads = 0;
+        }
+    } else if (gc_evictions != 0) {
+        // bbport: evictions by the idle rule too (at most every 5 s), so two runs compare.
+        const auto now = std::chrono::steady_clock::now();
+        if (now - gc_report_time >= std::chrono::seconds(5)) {
+            std::printf("Texture cache: %llu of %llu MiB: %llu idle images evicted since the last report "
+                        "(textures %llu MiB)\n",
+                        (unsigned long long)(total_used_memory >> 20),
+                        (unsigned long long)(pressure_gc_memory >> 20),
+                        (unsigned long long)gc_evictions, (unsigned long long)(image_bytes >> 20));
+            gc_report_time = now;
+            gc_evictions = 0;
         }
     }
 }
