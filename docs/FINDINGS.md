@@ -2741,3 +2741,19 @@ eboot "could not be read as a decrypted PS4 executable". `parse_self` now also r
 (`parse_elf`). The 1.09 SELF converted to a plain ELF is 93,667,640 bytes (the reporter's size
 exactly), has the same loaded-image hash, passes the game check, and ran the throughput benchmark
 (123.9 FPS) from a folder holding it.
+
+## 2026-12 Supermedo port: baseline
+
+Before porting the Supermedo/bloodborne_pc fixes (plan `docs/superpowers/plans/2026-12-07-supermedo-port.md`).
+Machine: Apple M5, 16 GB, macOS 27.2.1. Dependencies rebuilt from scratch (x86-64 and arm64, nasm 3.02).
+
+- `bash build_macos.sh --test` on 2289808 + the patch-file-only commits of Task 1.1: builds, every
+  suite passes (exit 0; 252 PASS lines in the C/C++/GPU/Metal suites, Python suites OK).
+- Expected noise in that log, not failures: the split-mode GPU test opens a missing
+  `shadPS4/cache/SPLITTEST/profile.bin` (it writes its scratch cache under
+  `~/Library/Application Support/shadPS4`), "no memory for the access tags" for a deliberately huge
+  buffer, the present queue leaving one command buffer at teardown, and two FSR3-ACCUMULATE notes.
+- Benchmark (traversal + throughput): not run by the agents; it is the first item of the user's
+  checklist (`docs/superpowers/plans/2026-12-07-supermedo-port-checklist.md`, Phase 0). 16 GB is the
+  memory class of the open "FPS sinks over long sessions" and first-cutscene reports, so watch memory
+  in the benchmark as well as frame times.

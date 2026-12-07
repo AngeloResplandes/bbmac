@@ -2,6 +2,19 @@
 
 Checagens que dependem de rodar o jogo, coletadas por tarefa para o usuário executar.
 
+## Task 0.1 (linha de base, antes de testar qualquer outra coisa)
+
+Rode o benchmark **num build de antes do port** (`git checkout 2289808` numa worktree, ou antes de
+puxar estes commits) e de novo no fim de cada fase, com os mesmos ajustes:
+
+```bash
+open -n --env BB_DATA_DIR=$PWD/out/macdata --env BB_LAUNCH_CONF=$PWD/out/macdata/launch.conf Bloodborne.app
+```
+
+Clique em **Benchmark…** e copie o `report.md` de `~/Library/Logs/Bloodborne/Benchmarks/<data>/` para a
+seção `## 2026-12 Supermedo port: baseline` de `docs/FINDINGS.md`. Este Mac tem 16 GB: anote também a
+memória usada (Monitor de Atividade, coluna Memória do `bbgpu-host` e do `bb-probe`) no fim do percurso.
+
 ## Task 1.1
 
 As cinco correções do XML (Larger Frame Heaps, More Render Commands, NPC Talk Crash Fix,
