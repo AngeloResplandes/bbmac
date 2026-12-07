@@ -104,3 +104,19 @@ Chave `steady_cloth` no launcher e no overlay do jogo. Use o diretório de dados
 - [ ] Desligar a chave e iniciar o jogo: a linha `Patches:` do log não lista `Steady cloth`, mas continua
       listando `Steady cloth time`. O `bbport.ini` tem `steady_cloth=0`.
 - [ ] Abrir o overlay do jogo (⌘,), mudar qualquer opção e fechar: `steady_cloth=0` continua no `bbport.ini`.
+
+## Fase 2
+
+## Task 2.1
+
+Save atômico: um save (`/savedataN`) aberto para escrita vai para uma cópia temporária (`<arquivo>.<n>.bbtmp`) que
+substitui o arquivo num único `rename` ao fechar. Use o diretório de dados de teste
+(`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+- [ ] Iniciar com `BB_SAVE_TRACE=1`, entrar no jogo com o save de teste, acender uma lanterna (o jogo salva) e sair
+      por Exit Game. O log tem, para cada `userdata`, uma linha `Save trace: open(... ) ... copy ...` e uma
+      `Save trace: close(... commit)` (o `rename`).
+- [ ] Depois de sair, nenhum arquivo `*.bbtmp` sobra na pasta de saves (`out/macdata/user/savedata`, ou `BB_SAVE_DIR`).
+- [ ] Matar o jogo durante um save: acender uma lanterna e, na hora de salvar, `kill -9` no `bb-probe`. Na próxima
+      inicialização o log mostra `Runtime: removed ... (a save interrupted earlier ...)` se havia cópia, o save
+      carrega normalmente e nenhum `*.bbtmp` sobra.

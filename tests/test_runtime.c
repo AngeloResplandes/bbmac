@@ -391,6 +391,45 @@ static void low_allocator(void) {
     runtime_low_free(page_sized); runtime_low_free(tiny); runtime_low_free(small);
 }
 
+/* Saves: a file opened for writing is a temporary copy until close, which replaces it in one rename. */
+static void test_save_commit_on_close(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX";
+    assert(mkdtemp(dir));
+    char file[256]; snprintf(file, sizeof(file), "%s/userdata0010", dir);
+    FILE *f = fopen(file, "wb"); fputs("old", f); fclose(f);
+    assert(runtime_file_mount("/savedata0", dir) == 0);
+    int64_t fd = runtime_file_open("/savedata0/userdata0010", 0x0601 /* O_WRONLY|O_CREAT|O_TRUNC, FreeBSD */, 0644);
+    assert(fd >= 0);
+    assert(runtime_file_write((int)fd, "new", 3) == 3);
+    char seen[8] = {0};
+    f = fopen(file, "rb"); fread(seen, 1, sizeof(seen) - 1, f); fclose(f);
+    assert(!strcmp(seen, "old"));          /* still the old save while it is being written */
+    assert(runtime_file_close((int)fd) == 0);
+    memset(seen, 0, sizeof(seen));
+    f = fopen(file, "rb"); fread(seen, 1, sizeof(seen) - 1, f); fclose(f);
+    assert(!strcmp(seen, "new"));          /* replaced in one rename on close */
+    runtime_file_unmount("/savedata0");
+    unlink(file); rmdir(dir);
+}
+
+/* Copies left by a crash (<file>.<n>.bbtmp) are removed when the save directory is mounted. */
+static void test_save_stale_temp_removed_on_mount(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX";
+    assert(mkdtemp(dir));
+    char file[256], stale[256], other[256];
+    snprintf(file, sizeof(file), "%s/userdata0010", dir);
+    snprintf(stale, sizeof(stale), "%s/userdata0010.7.bbtmp", dir);
+    snprintf(other, sizeof(other), "%s/userdata0011", dir);
+    FILE *f = fopen(file, "wb"); fputs("old", f); fclose(f);
+    f = fopen(stale, "wb"); fputs("half", f); fclose(f);
+    f = fopen(other, "wb"); fputs("keep", f); fclose(f);
+    assert(runtime_file_mount("/savedata0", dir) == 0);
+    assert(access(stale, F_OK) != 0);      /* interrupted save removed */
+    assert(access(file, F_OK) == 0 && access(other, F_OK) == 0); /* real saves untouched */
+    runtime_file_unmount("/savedata0");
+    unlink(file); unlink(other); rmdir(dir);
+}
+
 int main(int argc,char **argv) {
     runtime_start(0); assert(runtime_resolve("bzQExy189ZI#q#q",0)==0);
     runtime_start(1);
@@ -418,6 +457,7 @@ int main(int argc,char **argv) {
     if (argc>1 && !strcmp(argv[1],"--rwlock-timeouts")) { rw_timeouts(); return 0; }
     libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_primitives();
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
+    test_save_commit_on_close(); test_save_stale_temp_removed_on_mount();
     puts("PASS: callback lifecycle, guard ABI, mutex errors, shared direct memory, memory primitives, low allocator, resolver scope, save folder");
     return 0;
 }
