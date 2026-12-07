@@ -1121,4 +1121,4 @@ Each item: what was done for now, what the refinement is, and where it lives.
   FPS and 1% low are wrong there (count rows over the pass's duration instead; GPU ms per row is
   fine). And the gameplay detector (`runtime_pad.c` bench state 1: frames over 1000 draws) never fired
   at a ~500-draw spot at 720p ("no gameplay 150 s after the start"): the city route always passes, an
-  arbitrary save may not. Lower the threshold or detect gameplay another way.
+  arbitrary save may not. Lower the threshold or detect gameplay another way. (`BB_BENCH_MIN_DRAWS` overrides it for manual runs since 2026-12-07.)

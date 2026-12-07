@@ -636,12 +636,15 @@ static void bench_sample(PadData *d) {
         if (now-pressed>=2500000) pressed=now;
         if (now-pressed<300000) d->buttons|=BTN_CROSS;
         break;
-    case 1: /* gameplay: heavy frames (over 1000 draws) for 2 s, never a second without one;
-               uncapped, light frames come in between */
-        if (bbgpu_bench_frame_draws()>1000) { heavy=now; if (!gameplay) gameplay=now; }
+    case 1: { /* gameplay: heavy frames (over BB_BENCH_MIN_DRAWS, default 1000 draws) for 2 s, never
+                 a second without one; uncapped, light frames come in between */
+        static long min_draws=-1;
+        if (min_draws<0) { const char *e=getenv("BB_BENCH_MIN_DRAWS"); min_draws=e && atol(e)>0 ? atol(e) : 1000; }
+        if (bbgpu_bench_frame_draws()>min_draws) { heavy=now; if (!gameplay) gameplay=now; }
         else if (now-heavy>1000000) gameplay=0;
         if (gameplay && now-gameplay>=2000000) { state=2; since=now; }
         break;
+    }
     case 2:
         if (now-since<3000000) break;
         state=3; since=now;

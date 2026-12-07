@@ -36,6 +36,7 @@ overrides. Without them the button explains why it is unavailable.
 | `BB_BENCHMARK` | `traversal` | `throughput` |
 | `BB_BENCH_OUT` | `<run dir>/traversal.csv` | `<run dir>/throughput.csv` |
 | `BB_BENCH_SECONDS` | — | `30` |
+| `BB_BENCH_MIN_DRAWS` (manual runs) | `1000` | `1000`: gameplay = 2 s of frames over this many draws; lower it for a light spot |
 | `BB_PAD_REPLAY` | `<assets>/route.pad` | — |
 | `BB_SAVE_DIR` | `<tmp>/savedata` (fresh copy each pass) | same |
 | `BB_CONFIG` | `<tmp>/benchmark.ini` | same |
