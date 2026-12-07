@@ -116,7 +116,10 @@ Each item: what was done for now, what the refinement is, and where it lives.
 - **`mtl-encoder-test` fails on an M2 (#30, 2026-10-20).** Its timestamp check "the render
   encoder's fragment end is sampled, after the blit" assumes the M4's sampling points; on an M2
   Max it fails and stops `build_macos.sh --test`. Make the check depend on the counter sampling
-  points the device reports, or skip it where they differ.
+  points the device reports, or skip it where they differ. On an M5 (2026-12-07) both that check
+  and "untracked command buffers count too" (`GpuBusyNs`, tests/test_mtl_encoder.mm:245) fail
+  intermittently with no code change: the latter failed 2 of 6 isolated runs of one build, so
+  `--test` can stop about 1 run in 3. Make the GPU-time checks tolerant or retry them.
 
 - **Metal-native: world geometry missing after long play (Hemwick graveyard, user's 0.4.5 test,
   2026-10-17).** After a long session a large rock wall and the terrain behind it drew as a flat
