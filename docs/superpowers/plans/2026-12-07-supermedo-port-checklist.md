@@ -131,3 +131,19 @@ da rwlock de regiões e escrevem os resultados depois de soltá-la. Use o diret�
 - [ ] Teste de resistência: rodar o benchmark do launcher 3 vezes seguidas. Nenhum `Hang:` e nenhum
       "no new frame for 30 seconds" no `game.log` de cada sessão.
 - [ ] O FPS médio de cada uma das 3 execuções fica dentro de ±2% da linha de base da Task 0.1.
+
+## Task 2.3
+
+O áudio de 8 canais agora é rebaixado pelo próprio AudioOut para o número de canais do dispositivo (frentes em ganho
+unitário; o SDL as multiplicava por ~0,21, uns 13 dB a menos), a fila do SDL mantém pelo menos 80 ms à frente e as
+threads de mix do FMOD (prioridade PS4 1 a 320) ganham `QOS_CLASS_USER_INTERACTIVE`. Use o diretório de dados de teste
+(`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+- [ ] Saída estéreo (alto-falantes do MacBook), com `BB_AUDIO_STATS=1`: o pico do diálogo fica perto de 0 dBFS
+      (`peak` próximo de 1.0 nas linhas `Audio stats port N`), sem clipping audível. O log tem
+      `Runtime: audio device 2 ch, period ... gain 1.00` e `audio port N opened (... 8 ch -> 2 ch ...)`.
+- [ ] Jogar 10 minutos com `BB_AUDIO_TRACE=1` e o Mac ocupado (um vídeo tocando ao lado do jogo): nenhum underrun no
+      resumo de saída (`runtime_audio_get_underruns` = 0) e nenhum estalo audível.
+- [ ] Comparar com `BB_AUDIO_GAIN` sem definir (ganho 1.00) e com `BB_AUDIO_GAIN=0.5`: o segundo fica 6 dB mais baixo,
+      e o primeiro soa tão alto quanto outros apps do Mac no mesmo volume do sistema.
+- [ ] Com saída de 8 canais (ou 5.1) o caminho antigo continua igual: `audio port N opened (... 8 ch -> 8 ch ...)`.
