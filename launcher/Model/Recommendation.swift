@@ -53,31 +53,52 @@ struct RecommendedProfile: Equatable {
 }
 
 enum Recommendation {
-    /// GPU speed per core relative to the M1. M5 is measured (docs/FINDINGS.md, 2026-12-07:
-    /// 68.8 FPS at 1080p native on 8 cores); the others are still estimates. The M5's factor also
-    /// absorbs the M4 Max's large fixed per-frame cost, so it is not a pure hardware ratio.
-    static let generationFactors: [Int: Double] = [1: 1.0, 2: 1.15, 3: 1.35, 4: 1.5, 5: 3.5]
+    /// GPU speed per core relative to the M1 (docs/DESIGN_RECOMMENDED_SETTINGS.md). M5 is measured
+    /// against the M4 Max's per-pixel cost (docs/FINDINGS.md, 2026-12-07); M1-M4 are estimates.
+    static let generationFactors: [Int: Double] = [1: 1.0, 2: 1.15, 3: 1.35, 4: 1.5, 5: 1.36]
     /// When IOKit gives no core count: the smallest common configuration of each variant.
     static let defaultGPUCores: [MacHardware.Variant: Int] = [.base: 8, .pro: 14, .max: 30, .ultra: 60]
-    /// Rendered megapixels × FPS per M1-equivalent GPU core. Anchored on the M4 Max's GPU time at
-    /// 1080p native, uncapped (~6.8 ms a frame; FINDINGS 2026-10-24, where the game CPU limits FPS):
-    /// 1000 / 6.8 × 2.0736 / (40 cores × 1.5) ≈ 5.1 (docs/FINDINGS.md, 2026-12-07 calibration).
-    static let megapixelFPSPerCore = 5.1
-    /// Room for heavier scenes than the measurement (1% lows, the city's tessellation).
-    static let safety = 0.85
+    /// GPU time a frame that does not depend on resolution: M5 5.1 ms (1080p vs 720p native),
+    /// M4 Max 4.5 ms (1080p vs 1440p native).
+    static let fixedFrameMs = 5.0
+    /// GPU time per rendered megapixel on one M1-equivalent core: the M4 Max's 0.8 ms/MP
+    /// (1080p vs 1440p native) × 40 cores × 1.5.
+    static let megapixelMsPerCore = 48.0
+    /// MetalFX's cost per output megapixel, in rendered megapixels (M5 at 1080p: 10.9 ms with
+    /// MetalFX Quality against 9.2 ms for a native 1280 × 720 frame).
+    static let metalFXOutputWeight = 0.19
+    /// The heaviest 5-second windows of 10 minutes' play against the stand the constants come from
+    /// (M5, MetalFX Quality: 17.35 ms against 10.9 ms).
+    static let playFactor = 1.59
+    /// The share of the frame those windows may fill: single frames run heavier than a window.
+    static let safety = 0.90
     /// Below this many lines the upscaled image is too soft to recommend.
     static let minimumRenderHeight = 480
     /// The benchmark renders 1920 × 1080 native.
     static let benchmarkMegapixels = 1920.0 * 1080 / 1_000_000
 
-    static func estimatedCapacity(_ mac: MacHardware) -> Double {
+    /// GPU speed in M1-equivalent cores.
+    static func estimatedSpeed(_ mac: MacHardware) -> Double {
         let cores = mac.gpuCores ?? defaultGPUCores[mac.variant] ?? 8
         let newest = generationFactors.keys.max() ?? 1
         let factor = mac.generation.map { generationFactors[min($0, newest)] ?? 1.0 } ?? 1.0
-        return Double(cores) * factor * megapixelFPSPerCore
+        return Double(cores) * factor
     }
 
-    static func measuredCapacity(throughputFPS: Double) -> Double { throughputFPS * benchmarkMegapixels }
+    /// From the benchmark's throughput pass (1920 × 1080 native, uncapped): its frame time less the
+    /// fixed part is the per-pixel part. A game-CPU-limited or heavier scene reads slower (safe side).
+    static func measuredSpeed(throughputFPS: Double) -> Double {
+        let pixelMs = max(1000 / throughputFPS - fixedFrameMs, 0.5)
+        return megapixelMsPerCore * benchmarkMegapixels / pixelMs
+    }
+
+    /// Estimated GPU time a frame, standing where the constants were measured.
+    static func frameMs(speed: Double, output: PixelSize, preset: Int) -> Double {
+        let render = Resolution.renderSize(output: output, preset: preset)
+        var megapixels = Double(render.width * render.height) / 1_000_000
+        if preset > 0 { megapixels += metalFXOutputWeight * Double(output.width * output.height) / 1_000_000 }
+        return fixedFrameMs + megapixelMsPerCore / max(speed, 0.01) * megapixels
+    }
 
     /// docs/FINDINGS.md "16 GB Macs": above 1080p the game's graphics outgrow 24 GB or less.
     static func maxOutput(memoryGB: Int) -> PixelSize {
@@ -96,27 +117,28 @@ enum Recommendation {
         return nil
     }
 
-    /// The largest render that fits 60 FPS, else 30 (docs/DESIGN_RECOMMENDED_SETTINGS.md).
-    static func profile(capacity: Double, memoryGB: Int, display: PixelSize?, basis: RecommendedProfile.Basis) -> RecommendedProfile {
+    /// The largest output, then the largest render, whose heaviest play fits 60 FPS, else 30
+    /// (docs/DESIGN_RECOMMENDED_SETTINGS.md).
+    static func profile(speed: Double, memoryGB: Int, display: PixelSize?, basis: RecommendedProfile.Basis) -> RecommendedProfile {
         let limit = maxOutput(memoryGB: memoryGB)
         let outputs = Resolution.outputs.filter { o in
             o.width <= limit.width && o.height <= limit.height
                 && (display.map { o.width <= $0.width && o.height <= $0.height } ?? true)
         }
         for cap in [FrameCap.fps60, .fps30] {
-            let budget = capacity * safety / Double(cap.rawValue)
-            var best: (pixels: Double, output: PixelSize, preset: Int)?
+            let budget = 1000 / Double(cap.rawValue) * safety
+            var best: (output: Int, render: Int, size: PixelSize, preset: Int)?
             for output in outputs {
                 for preset in 0...3 {
                     let render = Resolution.renderSize(output: output, preset: preset)
-                    let pixels = Double(render.width * render.height) / 1_000_000
-                    guard render.height >= minimumRenderHeight, pixels <= budget else { continue }
-                    let better = best.map { pixels > $0.pixels || (pixels == $0.pixels && output.width > $0.output.width) } ?? true
-                    if better { best = (pixels, output, preset) }
+                    guard render.height >= minimumRenderHeight,
+                          frameMs(speed: speed, output: output, preset: preset) * playFactor <= budget else { continue }
+                    let key = (output.width * output.height, render.width * render.height)
+                    if best.map({ key > ($0.output, $0.render) }) ?? true { best = (key.0, key.1, output, preset) }
                 }
             }
             if let best {
-                return RecommendedProfile(output: best.output, upscaler: best.preset == 0 ? .off : .metalfx,
+                return RecommendedProfile(output: best.size, upscaler: best.preset == 0 ? .off : .metalfx,
                                           preset: best.preset, frameCap: cap, basis: basis)
             }
         }
@@ -127,10 +149,10 @@ enum Recommendation {
     /// This Mac's profile: measured when `benchmark` (a run on this Mac) has a throughput result.
     static func profile(for mac: MacHardware, display: PixelSize?, benchmark: BenchmarkSummary? = nil) -> RecommendedProfile {
         if let benchmark, let fps = benchmark.throughputFPS {
-            return profile(capacity: measuredCapacity(throughputFPS: fps), memoryGB: mac.memoryGB, display: display,
+            return profile(speed: measuredSpeed(throughputFPS: fps), memoryGB: mac.memoryGB, display: display,
                            basis: .measured(date: benchmark.date))
         }
-        return profile(capacity: estimatedCapacity(mac), memoryGB: mac.memoryGB, display: display, basis: .estimated)
+        return profile(speed: estimatedSpeed(mac), memoryGB: mac.memoryGB, display: display, basis: .estimated)
     }
 }
 

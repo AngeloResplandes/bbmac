@@ -2860,3 +2860,34 @@ through the game's own throughput mode (`BB_BENCHMARK=throughput`, `BB_BENCH_OUT
   draws/frame). Most dips are GPU-bound (15-17 ms windows near the end of the run); a few (40-47 FPS
   at 13-14 ms) are not. A lower quality level would save little (the fixed part dominates), so the
   profile stays; 1080p native would not hold 60 here.
+
+### 2026-12-07: what buys headroom on the M5 (quality level vs game effects)
+
+Same Mac and save copy, 1920x1080 output, uncapped 30 s stands (`BB_BENCHMARK=throughput`,
+`BB_BENCH_MIN_DRAWS=300` so this ~650-draw spot counts as gameplay), 90 s cool-down between passes,
+run A B C D A; thermal state nominal before every pass ("fair" only after the last). Medians of the
+measuring Frame stats windows:
+
+| Pass | Render | FPS | GPU ms/frame |
+|---|---|---|---|
+| A: MetalFX Quality, effects on (recommended profile) | 1280x720 | 91.5 | 10.9 |
+| B: MetalFX Performance, effects on | 960x540 | ~110 (116 → 100 over the pass) | 8.9 |
+| C: MetalFX Quality, effects off | 1280x720 | 92 | 10.8 |
+| D: MetalFX Performance, effects off | 960x540 | ~114 | 8.6 |
+| A again | 1280x720 | 91 | 10.9 |
+
+- A and A-again match: no thermal drift across the run.
+- **Quality → Performance saves ~2.0 ms (18%)** of GPU time here. Effects off (DoF, motion blur,
+  chromatic aberration, SSAO, dynamic-light shadows) save only 0.1-0.3 ms: not worth the look.
+- Play with the recommended profile ran 13.8 ms median, 15-17 ms in the heaviest windows (section
+  above). The same 18% would put those at ~11-14 ms, under the 16.7 ms budget; the few non-GPU dips
+  (40-47 FPS at 13-14 ms) and the ~1 s loading hitches would remain.
+- The recommender's per-pixel model thinks this Mac nearly fits 1080p native at 60 (capacity from a
+  ~650-draw stand); play scenes draw up to twice that. Its headroom factor does not cover play.
+- The CSV's row-count FPS is wrong for C, D and A-again (repeated `t_ms`, MACOS_BACKLOG); the Frame
+  stats FPS above is from the log.
+- **Model changed** (same day, owner's choice): frame time = 5 ms fixed + 48 ms per megapixel per
+  M1-equivalent core (+ MetalFX 0.19 × output megapixels), × 1.59 for the heaviest play, within 90%
+  of the frame (docs/DESIGN_RECOMMENDED_SETTINGS.md). M5 factor 3.5 → 1.36. The M5 Air now gets
+  1920 × 1080 MetalFX Performance at 60; the M4 Max on its own display 3456 × 1944 MetalFX Quality
+  (was 2560 × 1440 native).

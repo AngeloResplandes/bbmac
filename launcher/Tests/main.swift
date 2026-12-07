@@ -1100,40 +1100,50 @@ do {
               "\(what): got \(p.summary)", line: line)
     }
     let m5 = Recommendation.profile(for: mac("Apple M5", 8, 16), display: PixelSize(2560, 1664))
-    expect(m5, PixelSize(1920, 1080), .metalfx, 1, .fps60, "M5 MacBook Air (measured 2026-12-07: 68.8 FPS at 1080p native)")
+    expect(m5, PixelSize(1920, 1080), .metalfx, 3, .fps60, "M5 MacBook Air (measured 2026-12-07: Quality dipped to 40-50 in play)")
     check(m5.basis == .estimated && !m5.belowMinimum, "M5: estimated")
     expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(3456, 2234)),
-           PixelSize(2560, 1440), .off, 0, .fps60, "M4 Max on its own display")
+           PixelSize(3456, 1944), .metalfx, 1, .fps60, "M4 Max on its own display: the larger output, upscaled")
     expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(1920, 1200)),
            PixelSize(1920, 1080), .off, 0, .fps60, "output fits the display")
     expect(Recommendation.profile(for: mac("Apple M1", 8, 8), display: nil),
            PixelSize(1280, 720), .metalfx, 1, .fps60, "M1 8 GB: held to 720p")
     expect(Recommendation.profile(for: mac("Apple M3 Pro", 18, 18), display: nil),
-           PixelSize(1920, 1080), .metalfx, 1, .fps60, "M3 Pro 18 GB")
+           PixelSize(1920, 1080), .off, 0, .fps60, "M3 Pro 18 GB")
     expect(Recommendation.profile(for: mac("Apple M2 Ultra", 76, 192), display: PixelSize(3840, 2160)),
            PixelSize(3840, 2160), .metalfx, 1, .fps60, "M2 Ultra")
     expect(Recommendation.profile(for: mac("Apple M3 Max", nil, 36), display: nil),
-           PixelSize(3840, 2160), .metalfx, 2, .fps60, "no GPU core count: the variant's default")
+           PixelSize(3840, 2160), .metalfx, 3, .fps60, "no GPU core count: the variant's default")
     expect(Recommendation.profile(for: mac("Apple M7", 8, 16), display: nil),
-           PixelSize(1920, 1080), .metalfx, 1, .fps60, "a newer chip: the newest known factor")
-    check(abs(Recommendation.estimatedCapacity(mac("Apple M5", 8, 16)) - 142.8) < 0.001, "M5 capacity")
-    check(abs(Recommendation.estimatedCapacity(mac("Intel(R) Core(TM) i9", nil, 16)) - 40.8) < 0.001, "no generation: factor 1")
+           PixelSize(1920, 1080), .metalfx, 3, .fps60, "a newer chip: the newest known factor")
+    check(abs(Recommendation.estimatedSpeed(mac("Apple M5", 8, 16)) - 10.88) < 0.001, "M5 speed")
+    check(Recommendation.estimatedSpeed(mac("Intel(R) Core(TM) i9", nil, 16)) == 8, "no generation: factor 1")
+    // The M5 stand it was fitted to (FINDINGS 2026-12-07): 10.9 ms Quality, 8.9 ms Performance, 14.1 ms native.
+    let m5Speed = Recommendation.estimatedSpeed(mac("Apple M5", 8, 16))
+    let p1080 = PixelSize(1920, 1080)
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 1) - 10.9) < 0.3, "M5 Quality frame")
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 3) - 8.9) < 0.3, "M5 Performance frame")
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 0) - 14.1) < 0.3, "M5 native frame")
 
-    let bm = Recommendation.benchmarkMegapixels
-    expect(Recommendation.profile(capacity: 75 * bm, memoryGB: 16, display: nil, basis: .estimated),
-           PixelSize(1920, 1080), .off, 0, .fps60, "fast enough for native 1080p")
-    expect(Recommendation.profile(capacity: 40 * bm, memoryGB: 16, display: nil, basis: .estimated),
-           PixelSize(1920, 1080), .metalfx, 1, .fps60, "1080p MetalFX Quality")
-    expect(Recommendation.profile(capacity: 300, memoryGB: 16, display: nil, basis: .estimated),
-           PixelSize(1920, 1080), .off, 0, .fps60, "16 GB: held to 1080p however fast")
-    expect(Recommendation.profile(capacity: 300, memoryGB: 8, display: nil, basis: .estimated),
+    expect(Recommendation.profile(speed: 30, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .off, 0, .fps60, "fast enough for native 1080p")
+    expect(Recommendation.profile(speed: 18, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .metalfx, 1, .fps60, "1080p MetalFX Quality")
+    expect(Recommendation.profile(speed: 300, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .off, 0, .fps60, "16 GB: held to 1080p however fast")
+    expect(Recommendation.profile(speed: 300, memoryGB: 8, display: nil, basis: .estimated),
            PixelSize(1280, 720), .off, 0, .fps60, "8 GB: held to 720p however fast")
-    expect(Recommendation.profile(capacity: 20, memoryGB: 16, display: nil, basis: .estimated),
-           PixelSize(1920, 1080), .metalfx, 3, .fps30, "too slow for 60: the largest render at 30")
-    let slow = Recommendation.profile(capacity: 5, memoryGB: 16, display: nil, basis: .estimated)
+    expect(Recommendation.profile(speed: 8, memoryGB: 16, display: nil, basis: .estimated),
+           PixelSize(1280, 720), .metalfx, 1, .fps60, "1080p does not fit 60: a smaller output at 60 before 30")
+    expect(Recommendation.profile(speed: 5, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .metalfx, 1, .fps30, "too slow for 60: the largest output at 30")
+    let slow = Recommendation.profile(speed: 1, memoryGB: 16, display: nil, basis: .estimated)
     expect(slow, PixelSize(1280, 720), .metalfx, 1, .fps30, "nothing fits: the floor")
     check(slow.belowMinimum, "below the minimum")
-    check(Recommendation.measuredCapacity(throughputFPS: 50) == 50 * bm, "measured capacity")
+    check(abs(Recommendation.measuredSpeed(throughputFPS: 50) - 48 * Recommendation.benchmarkMegapixels / 15) < 0.001,
+          "measured speed: 20 ms less the fixed 5 ms")
+    check(Recommendation.measuredSpeed(throughputFPS: 1000) == 48 * Recommendation.benchmarkMegapixels / 0.5,
+          "measured speed: a frame under the fixed part is clamped")
 
     check(Recommendation.maxOutput(memoryGB: 8) == PixelSize(1280, 720) && Recommendation.maxOutput(memoryGB: 16) == PixelSize(1920, 1080)
           && Recommendation.maxOutput(memoryGB: 24) == PixelSize(1920, 1080) && Recommendation.maxOutput(memoryGB: 32) == PixelSize(3840, 2160),
@@ -1142,10 +1152,10 @@ do {
     check(Recommendation.memoryNote(memoryGB: 16)?.contains("1080p") == true, "16 GB note")
     check(Recommendation.memoryNote(memoryGB: 32) == nil, "no note at 32 GB")
 
-    check(m5.summary == "1920 × 1080, MetalFX Quality, 60 FPS cap", "summary: \(m5.summary)")
-    check(Recommendation.profile(capacity: 75 * bm, memoryGB: 16, display: nil, basis: .estimated).summary
+    check(m5.summary == "1920 × 1080, MetalFX Performance, 60 FPS cap", "summary: \(m5.summary)")
+    check(Recommendation.profile(speed: 30, memoryGB: 16, display: nil, basis: .estimated).summary
           == "1920 × 1080, native, 60 FPS cap", "native summary")
-    check(m5.changes(from: GameSettings()) == ["Upscaler: Off → MetalFX", "Quality: Native AA → Quality"], "changes: \(m5.changes(from: GameSettings()))")
+    check(m5.changes(from: GameSettings()) == ["Upscaler: Off → MetalFX", "Quality: Native AA → Performance"], "changes: \(m5.changes(from: GameSettings()))")
     var mine = GameSettings()
     mine.ultrawide = true
     mine.output = PixelSize(2560, 1440)
@@ -1159,7 +1169,7 @@ do {
           && m5.changes(from: mine).contains("Game timing: Variable → Fixed steps")
           && m5.changes(from: mine).contains("Texture compression: off → on"), "changes list the other fields")
     m5.apply(to: &mine)
-    check(mine.output == PixelSize(1920, 1080) && mine.upscaler == .metalfx && mine.preset == 1 && mine.frameCap == .fps60,
+    check(mine.output == PixelSize(1920, 1080) && mine.upscaler == .metalfx && mine.preset == 3 && mine.frameCap == .fps60,
           "apply: display fields")
     check(!mine.ultrawide && mine.gameTiming == .fixed && mine.textureCompression, "apply: wide off, fixed timing, compression on")
     check(mine.effects["effect_dof"] == false && mine.mouseSensitivity == 3, "apply leaves effects and controls alone")
@@ -1203,8 +1213,8 @@ do {
     check(latest?.ran(on: m5) == true && latest?.ran(on: MacHardware(chip: "Apple M5", gpuCores: 10, memoryGB: 16)) == false,
           "same chip, cores and memory")
     let measured = Recommendation.profile(for: m5, display: nil, benchmark: latest)
-    check(measured.output == PixelSize(1920, 1080) && measured.upscaler == .metalfx && measured.preset == 1 && measured.frameCap == .fps60,
-          "measured 50 FPS: 1080p MetalFX Quality, got \(measured.summary)")
+    check(measured.output == PixelSize(1280, 720) && measured.upscaler == .metalfx && measured.preset == 1 && measured.frameCap == .fps60,
+          "measured 50 FPS (slower than this M5's estimate): 720p MetalFX Quality, got \(measured.summary)")
     check(measured.basis == .measured(date: "2026-12-08 20.00.00"), "basis: measured")
     try? fm.removeItem(at: folder)
 }
