@@ -46,11 +46,15 @@ inline constexpr TextureSwizzle IdentitySwizzle{SwizzleRed, SwizzleGreen, Swizzl
 u32 PixelFormat(vk::Format format);
 
 /// bbport (ported from the PC build's 5a09b8f, which does the same for an unknown guest format):
-/// PixelFormat when Metal has one, else an unsigned-integer Metal format of the same texel size and
-/// component count (R4G4 -> R8Uint, scaled and packed formats -> the Uint twin of their size), 0
-/// when none exists (3-channel formats, 64-bit single channel, block compressed). The data is
-/// kept as it is in memory; only its numeric interpretation is a stand-in, as in 5a09b8f.
+/// PixelFormat when Metal has one, else a Metal format of the same texel size and component count
+/// and the same numeric class: A2B10G10R10 Snorm -> RGB10A2Unorm, A2B10G10R10 Sint -> R32Sint,
+/// Uint -> the Uint twin, Sint -> the Sint twin, anything else -> a Unorm (or Float) twin. 0 when
+/// none exists (3-channel formats such as R32G32B32, block compressed, undefined).
 u32 SameSizePixelFormat(vk::Format format);
+
+/// True for a non-zero Metal pixel format that is not an integer one (Uint/Sint): the only
+/// kind a colour attachment written as float by the fragment shader (and blended) can use.
+bool IsFloatClassPixelFormat(u32 pixel_format);
 
 /// False when PixelFormat is a different-but-compatible format with another texel size or value
 /// range (D24UnormS8 and D16UnormS8 -> Depth32Float_Stencil8, X8D24 -> Depth32Float), so that

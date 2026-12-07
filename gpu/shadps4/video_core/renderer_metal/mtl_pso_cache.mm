@@ -604,9 +604,16 @@ const RenderPipeline* PsoCache::GetRenderPipeline(const Vulkan::GraphicsPipeline
                     if (format == vk::Format::eUndefined) {
                         continue; // written by the shader but not bound: Vulkan leaves it unused
                     }
-                    // bbport (5a09b8f's rule): a same-size format rather than an error; the
-                    // image behind it uses the same one (texture_cache/image.cpp, logged there).
-                    const u32 pixel_format = VkToMtl::SameSizePixelFormat(format);
+                    // bbport (5a09b8f's rule): a same-size format rather than an error, but only
+                    // a float-class one: the fragment shader outputs float and integer targets
+                    // cannot blend, so an integer stand-in keeps the old error (draw skipped).
+                    u32 pixel_format = VkToMtl::PixelFormat(format);
+                    if (!pixel_format) {
+                        pixel_format = VkToMtl::SameSizePixelFormat(format);
+                        if (!VkToMtl::IsFloatClassPixelFormat(pixel_format)) {
+                            pixel_format = 0;
+                        }
+                    }
                     if (!pixel_format) {
                         error = fmt::format("color attachment {} format {} has no Metal pixel "
                                             "format",

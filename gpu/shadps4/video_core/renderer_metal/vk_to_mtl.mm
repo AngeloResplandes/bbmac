@@ -6,6 +6,8 @@
 
 #include "video_core/renderer_metal/vk_to_mtl.h"
 
+#include <string_view>
+
 #include <vulkan/vulkan_format_traits.hpp>
 
 namespace Metal::VkToMtl {
@@ -198,6 +200,13 @@ u32 SameSizePixelFormat(vk::Format format) {
     if (const u32 exact = PixelFormat(format)) {
         return exact;
     }
+    // The two packed formats SurfaceFormat can return without a Metal twin.
+    if (format == vk::Format::eA2B10G10R10SnormPack32) {
+        return PF(RGB10A2Unorm); // same layout, read as unsigned
+    }
+    if (format == vk::Format::eA2B10G10R10SintPack32) {
+        return PF(R32Sint); // same 32 bits, integer
+    }
     if (format == vk::Format::eUndefined || vk::blockSize(format) == 0 ||
         vk::compressionScheme(format)[0] != '\0' || vk::blockExtent(format)[0] != 1 ||
         vk::blockExtent(format)[1] != 1) {
@@ -206,31 +215,75 @@ u32 SameSizePixelFormat(vk::Format format) {
     const u32 size = vk::blockSize(format);
     const u32 components = vk::componentCount(format);
     const bool packed = vk::packed(format) != 0;
+    const std::string_view numeric = vk::componentNumericFormat(format, 0);
+    const bool is_uint = numeric == "UINT";
+    const bool is_sint = numeric == "SINT";
+    // Same texel size and component count, same numeric class: Uint -> Uint, Sint -> Sint,
+    // everything else (Unorm, Snorm, scaled, Float, Srgb) -> a float-class format.
     switch (size) {
     case 1:
-        return components <= 2 ? PF(R8Uint) : 0;
+        if (components > 2) {
+            return 0;
+        }
+        return is_uint ? PF(R8Uint) : is_sint ? PF(R8Sint) : PF(R8Unorm);
     case 2:
         if (!packed && components == 2) {
-            return PF(RG8Uint);
+            return is_uint ? PF(RG8Uint) : is_sint ? PF(RG8Sint) : PF(RG8Unorm);
         }
-        return components == 1 || packed ? PF(R16Uint) : 0;
+        if (components == 1 || packed) {
+            return is_uint ? PF(R16Uint) : is_sint ? PF(R16Sint) : PF(R16Unorm);
+        }
+        return 0;
     case 4:
         if (packed || components == 1) {
-            return PF(R32Uint);
+            return is_uint ? PF(R32Uint) : is_sint ? PF(R32Sint) : PF(R32Float);
         }
         if (components == 2) {
-            return PF(RG16Uint);
+            return is_uint ? PF(RG16Uint) : is_sint ? PF(RG16Sint) : PF(RG16Unorm);
         }
-        return components == 4 ? PF(RGBA8Uint) : 0;
+        return components == 4
+                   ? (is_uint ? PF(RGBA8Uint) : is_sint ? PF(RGBA8Sint) : PF(RGBA8Unorm))
+                   : 0;
     case 8:
         if (components == 2) {
-            return PF(RG32Uint);
+            return is_uint ? PF(RG32Uint) : is_sint ? PF(RG32Sint) : PF(RG32Float);
         }
-        return components == 4 ? PF(RGBA16Uint) : 0;
+        return components == 4
+                   ? (is_uint ? PF(RGBA16Uint) : is_sint ? PF(RGBA16Sint) : PF(RGBA16Unorm))
+                   : 0;
     case 16:
-        return components == 4 ? PF(RGBA32Uint) : 0;
+        return components == 4
+                   ? (is_uint ? PF(RGBA32Uint) : is_sint ? PF(RGBA32Sint) : PF(RGBA32Float))
+                   : 0;
     default:
         return 0;
+    }
+}
+
+bool IsFloatClassPixelFormat(u32 pixel_format) {
+    switch (static_cast<MTLPixelFormat>(pixel_format)) {
+    case MTLPixelFormatR8Uint:
+    case MTLPixelFormatR8Sint:
+    case MTLPixelFormatRG8Uint:
+    case MTLPixelFormatRG8Sint:
+    case MTLPixelFormatRGBA8Uint:
+    case MTLPixelFormatRGBA8Sint:
+    case MTLPixelFormatR16Uint:
+    case MTLPixelFormatR16Sint:
+    case MTLPixelFormatRG16Uint:
+    case MTLPixelFormatRG16Sint:
+    case MTLPixelFormatRGBA16Uint:
+    case MTLPixelFormatRGBA16Sint:
+    case MTLPixelFormatR32Uint:
+    case MTLPixelFormatR32Sint:
+    case MTLPixelFormatRG32Uint:
+    case MTLPixelFormatRG32Sint:
+    case MTLPixelFormatRGBA32Uint:
+    case MTLPixelFormatRGBA32Sint:
+    case MTLPixelFormatRGB10A2Uint:
+        return false;
+    default:
+        return pixel_format != 0;
     }
 }
 
