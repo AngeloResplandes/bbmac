@@ -8,7 +8,6 @@
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
-#include <atomic>
 #include <magic_enum/magic_enum.hpp>
 
 #define INVALID_NUMBER_FORMAT_COMBO                                                                \
@@ -796,13 +795,30 @@ vk::Format SurfaceFormat(AmdGpu::DataFormat data_format, AmdGpu::NumberFormat nu
     // bbport: a combination the GPU has no format for (32_32_32_32 Snorm on a 4 GB RX 570, after a
     // stall under VRAM pressure; 8_8_8_8 with Float numbers) is a stale or unused descriptor, not
     // a real texture. Same-size formats keep the image's layout; stopping the game was the old
-    // answer. The same data format with another number format comes first, then a stand-in of
-    // the same size (the Mac's earlier rule). Logged once per combination.
+    // answer. The same data format with another number format of the requested numeric class
+    // comes first (float class: Unorm, Float, Snorm; Uint: Uint; Sint: Sint, Uint), so a float
+    // request never turns into an integer format; then a stand-in of the same size (the Mac's
+    // earlier rule). Logged once per combination.
     static std::array<std::atomic_bool, std::tuple_size_v<decltype(surface_format_table)>>
         logged{};
-    for (const auto fallback : {AmdGpu::NumberFormat::Uint, AmdGpu::NumberFormat::Unorm,
-                                AmdGpu::NumberFormat::Float}) {
-        result = surface_format_table[GetSurfaceFormatTableIndex(data_format, fallback)];
+    using NF = AmdGpu::NumberFormat;
+    std::array<NF, 3> order{NF::Unorm, NF::Float, NF::Snorm};
+    size_t count = 3;
+    switch (num_format) {
+    case NF::Uint:
+    case NF::Ubint:
+        order = {NF::Uint, NF::Uint, NF::Uint};
+        count = 1;
+        break;
+    case NF::Sint:
+        order = {NF::Sint, NF::Uint, NF::Uint};
+        count = 2;
+        break;
+    default:
+        break;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        result = surface_format_table[GetSurfaceFormatTableIndex(data_format, order[i])];
         if (result != vk::Format::eUndefined) {
             break;
         }
