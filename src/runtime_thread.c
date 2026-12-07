@@ -299,10 +299,24 @@ static void set_host_name(const char *name) {
 }
 
 
+/* PS4: a smaller priority number is higher. FMOD's mixer, stream and file
+ * threads sit at 256-265; everything else is the default 700. Boost only that
+ * band so a late mix does not empty the audio queue. Called from the thread
+ * itself (pthread_set_qos_class_self_np only affects its caller). */
+static void apply_host_qos(const GuestThread *t) {
+#ifdef __APPLE__
+    if (t->attr.prio>0 && t->attr.prio<=320)
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
+#else
+    (void)t;
+#endif
+}
+
 static void *host_start(void *p) {
     GuestThread *t=p;
     attach(t);
     set_host_name(t->name);
+    apply_host_qos(t);
     uint64_t tid=0;
     pthread_threadid_np(NULL,&tid);
     printf("Runtime: guest thread '%s' is host thread %llu, handle %p (affinity %#llx, prio %d)\n",
@@ -392,6 +406,7 @@ static ABI int32_t thread_get_prio(GuestThread *t,int *prio) {
 static ABI int32_t thread_set_prio(GuestThread *t,int prio) {
     if (!find_thread(t)) return ERR(3);
     t->attr.prio=prio;
+    if (t==current) apply_host_qos(t);
     return 0;
 }
 

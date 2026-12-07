@@ -3,9 +3,11 @@
  * reads 256-frame slots out of its mixer's 512-frame ring, and returning in
  * bursts (whenever the device pulls a quantum) lets it overtake the mixer and
  * play stale halves - a click every 10.7 ms. The lowest SDL queue level of
- * each window is steered to two buffers (silence prefill on underrun, ±3%
- * cadence corrections), which also absorbs device clock drift. Without an audio device (headless runs, BB_AUDIO=none)
- * ports only follow the clock. */
+ * each window is steered to about four device periods (and at least 80 ms:
+ * a late mix on a busy CPU empties anything shorter), with ±3% cadence
+ * corrections that also absorb device clock drift. Silence is only for a real
+ * hole: one device quantum, never a whole lead. Without an audio device
+ * (headless runs, BB_AUDIO=none) ports only follow the clock. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include <stdio.h>
@@ -30,7 +32,7 @@
 #define VOLUME_0DB 32768
 
 typedef struct {
-    int used, type, channels, out_channels, is_float, frames, sample_bytes, std_layout;
+    int used, type, channels, out_channels, is_float, frames, sample_bytes, std_layout, primed;
     int32_t volume[8];
     SDL_AudioStream *stream;
     uint64_t next_deadline_ns; /* next return of sceAudioOutOutput */
@@ -55,6 +57,7 @@ static int initialized, sdl_ready=-1;
 static size_t buffers_out, ports_opened;
 static uint64_t g_audio_underruns=0;
 static int device_channels; /* >0 playback channels, <0 query failed */
+static int device_period_frames; /* device chunk, in 48 kHz frames; 0 if unknown */
 static float master_gain=1.f; /* BB_AUDIO_GAIN */
 
 uint64_t runtime_audio_get_underruns(void) { return g_audio_underruns; }
@@ -109,10 +112,34 @@ static void audio_levels(void) {
     const char *env=getenv("BB_AUDIO_GAIN");
     if (env && env[0]) { char *end=NULL; float g=strtof(env,&end); if (end!=env && g>0.f && g<=8.f) master_gain=g; }
     SDL_AudioSpec spec;
-    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,NULL) && spec.channels>=1 && spec.channels<=8)
+    int frames=0;
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,&frames) && spec.channels>=1 && spec.channels<=8) {
         device_channels=spec.channels;
-    else device_channels=-1;
-    printf("Runtime: audio device %d ch, gain %.2f\n", device_channels>0 ? device_channels : 0, master_gain);
+        if (frames>0 && frames<=16384 && spec.freq>0)
+            device_period_frames=(int)((int64_t)frames*48000/spec.freq);
+    } else device_channels=-1;
+    printf("Runtime: audio device %d ch, period %d frames (%.1f ms), gain %.2f\n",
+           device_channels>0 ? device_channels : 0, device_period_frames,
+           device_period_frames*1000.0/48000.0, master_gain);
+}
+/* Bytes of queued PCM to stay ahead of the device: four device periods, at
+ * least 80 ms and four game buffers, at most 200 ms. */
+static int queue_low_bytes(const Port *p) {
+    int bpf=p->out_channels*p->sample_bytes;
+    if (bpf<1) bpf=1;
+    int frames=device_period_frames>0 ? device_period_frames*4 : 0;
+    if (frames<3840) frames=3840;
+    if (frames<p->frames*4) frames=p->frames*4;
+    if (frames>9600) frames=9600;
+    return frames*bpf;
+}
+static void put_silence(SDL_AudioStream *stream, int bytes) {
+    static const unsigned char silence[2048*8*4];
+    while (bytes>0) {
+        int n=bytes<(int)sizeof(silence) ? bytes : (int)sizeof(silence);
+        if (!SDL_PutAudioStreamData(stream,silence,n)) return;
+        bytes-=n;
+    }
 }
 
 static int sdl_audio(void) {
@@ -309,21 +336,36 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
         }
 
         if (p->stream) {
-            /* Steer the SDL queue against hardware device rate */
-            int low=2*(int)bytes;
+            /* Steer the SDL queue against hardware device rate. The device drains it in
+               quanta, so the level is a sawtooth: its minimum over ~32 buffers is controlled. */
+            int bpf=p->out_channels*p->sample_bytes;
+            int low=queue_low_bytes(p);
             int queued=SDL_GetAudioStreamQueued(p->stream);
+            if (queued<0) queued=0;
             if (p->stats) {
                 if (!p->stat_buffers || queued<p->stat_min_queued) p->stat_min_queued=queued;
                 if (queued==0) ++p->stat_starved;
             }
-            if (queued<(int)bytes) {
-                if (buffers_out>0) ++g_audio_underruns;
-                static const unsigned char silence[2048*8*4];
-                int fill=low-queued<(int)bytes ? low-queued : (int)bytes;
-                if (fill>0 && fill<=(int)sizeof(silence)) {
-                    SDL_PutAudioStreamData(p->stream,silence,fill);
-                }
-                queued=low;
+            if (!p->primed) {
+                /* Silence only before the first real buffer. */
+                int fill=low-queued;
+                if (bpf>1) fill-=fill%bpf;
+                if (fill>0) put_silence(p->stream,fill);
+                p->primed=1;
+            } else if (queued<(int)bytes) {
+                /* A hole: the device is about to run dry. One device quantum of
+                   silence, not the whole lead (that would mute for 80 ms). */
+                ++g_audio_underruns;
+                int quantum=device_period_frames>0 ? device_period_frames*bpf : (int)bytes;
+                int fill=quantum-queued;
+                if (fill<(int)bytes) fill=(int)bytes;
+                if (fill>low-queued) fill=low-queued;
+                if (bpf>1) fill-=fill%bpf;
+                if (fill>0) put_silence(p->stream,fill);
+            }
+            if (!p->primed || queued<(int)bytes) {
+                queued=SDL_GetAudioStreamQueued(p->stream);
+                if (queued<0) queued=0;
             }
             if (!p->window_count || queued<p->window_min) p->window_min=queued;
             if (++p->window_count>=32) {
