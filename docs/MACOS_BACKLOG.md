@@ -34,13 +34,18 @@ Each item: what was done for now, what the refinement is, and where it lives.
   the game's view (`bbport_split.cpp:82-98`); the host's views stay writable (DESIGN_NATIVE_GPU_PROCESS.md
   "page protection"). A game-side fault on such a page is relayed (`bbgpu.cpp:592-598`,
   `RelayFault`) and never runs in a worker. The only worker faults in the host are stale or unmapped
-  pointers (`host/main.c:74-86` runs `bbgpu_handle_fault`, then the recovery point); that path
-  still reaches `Rasterizer::ReadMemory` (`vk_rasterizer.cpp:3307-3310`), which drains the draw
-  pipe before its `IsMapped` check, so it is a theoretical cousin of the PC freeze, but nothing has
-  shown it. It would apply if host views ever get protected (zero-copy / M7 host-side tracking) or a
-  hang dump shows a prep worker inside `DrainDrawPipe` from the fault handler; the fix then is the
-  same early `return false` guarded by `runtime_fault_recover`. Cheaper alternative if that
-  happens: check `IsMapped` before the drain in `ReadMemory`.
+  pointers (`host/main.c:74-86` runs `bbgpu_handle_fault`, then the recovery point). Those reach
+  `Rasterizer::ReadMemory` (`vk_rasterizer.cpp:3307-3310`), but its `DrainDrawPipe` is a no-op off
+  the GPU command thread (`OnStageA()`, `vk_rasterizer.cpp:485`), and an unmapped page fails
+  `IsMapped` and goes straight to the recovery point. The one theoretical path: `BBGPU_EV_UNMAP`
+  (`host/host_runtime.c:131-137`) makes the page PROT_NONE before the unmap hook drops it from
+  `mapped_ranges`, so a worker faulting in that gap passes `IsMapped` and calls
+  `buffer_cache.ReadMemory` (buffer-cache locks, possible GPU download). Nothing has shown it. It
+  would apply if host views ever get protected (zero-copy / M7 host-side tracking) or a hang dump
+  shows a prep worker in `buffer_cache.ReadMemory` from the fault handler; the fix then is the PC
+  hunk: in `GuestFaultSignalHandler` (`page_manager.cpp` ~113), `else if (runtime_fault_recover)
+  return false;` after the `is_gpu_thread` check (`runtime_fault_recover` is in
+  `gpu/shim/bbport_threads.h`).
 - **Long sessions hang (#127, #139): fixed in 0.5.14 (2026-11-06).**
   Occlusion query dumps were written before the game's DMA_DATA clear of the same block (it runs
   in order with the draws), so no query ever completed and the pending list filled the frame
