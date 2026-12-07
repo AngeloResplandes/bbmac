@@ -157,8 +157,10 @@ struct GameSettings: Equatable {
     /// bbport.ini texture_compression, read by run.sh at start (scripts/launch_settings.sh:
     /// 0 = BB_LAZY_TEXTURE_USAGE=0).
     var textureCompression = true
-    /// bbport.ini steady_cloth, read by scripts/patches.py ("Steady cloth" patch; 0 = off, as BB_STEADY_CLOTH=0).
-    var steadyCloth = true
+    /// bbport.ini steady_cloth, read by scripts/patches.py ("Steady cloth" patch; 1 = on, as
+    /// BB_STEADY_CLOTH=1). Off by default: with it the game crashed after ~10 minutes uncapped at 120 Hz
+    /// (docs/FINDINGS.md, 2026-12-07).
+    var steadyCloth = false
     /// bbport.ini cheats= (the Mods & Cheats window; scripts/patches.py applies them at launch).
     /// Names the launcher does not list stay as read.
     var cheats: [String] = []

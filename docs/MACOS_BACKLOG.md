@@ -21,6 +21,12 @@ Each item: what was done for now, what the refinement is, and where it lives.
 
 ## 1. Stability
 
+- **Steady cloth (scripts/cloth.py) crashes the game after ~10 minutes uncapped at 120 Hz
+  (2026-12-07).** Heap free-list corruption, crash in the allocator at guest 0x2087418; bisected to this
+  patch (FINDINGS "Steady cloth crash"). For now it is opt-in (`steady_cloth=1`). Next: reproduce with
+  `BB_STEADY_CLOTH=1 BB_FPS=uncap`, then with `BB_FPS=60` (fixed steps) to see whether variable frame
+  times matter; log RATIO/SOFTEN (data tail 0x56D3F88/0x56D3F8C) once a second to look for runaway
+  values; check whether the PC build crashes the same way at 120+ FPS before changing the math.
 - **PC bac9cca (page_manager part): a draw-preparation worker's fault on a GPU-written page is not
   reachable here; evaluated 2026-12-07, not applied.** Evaluated from Supermedo/bloodborne_pc
   bac9cca: its `page_manager.cpp` hunk makes `GuestFaultSignalHandler` return false for a non-GPU

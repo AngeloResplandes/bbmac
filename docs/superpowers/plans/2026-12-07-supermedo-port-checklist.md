@@ -40,8 +40,10 @@ Conferir:
 
 ## Task 1.3
 
-Tempo estável do cloth ("Steady cloth time") e "Cloth as on PS4" ("Steady cloth") são aplicados em todo
-lançamento, a menos que desligados. O frame rate sem limite precisa ser conferido no jogo.
+Tempo estável do cloth ("Steady cloth time") é aplicado em todo lançamento. "Cloth as on PS4" ("Steady cloth") é
+opcional e desligado por padrão (`steady_cloth=1` no bbport.ini ou `BB_STEADY_CLOTH=1`): com ele o jogo crashou
+depois de ~10 minutos em uncap num MacBook Pro de 120 Hz (FINDINGS 2026-12-07). Os itens abaixo que citam
+`Steady cloth` valem só com ele ligado.
 
 Configurar `out/macdata/bbport.ini` com `fps_cap=120` e `game_timing=variable`. Rodar (scratch data, nunca os saves
 reais de `~/Library/Application Support/Bloodborne`):
@@ -58,7 +60,10 @@ Conferir:
       "chutes" nos engasgos.
 - [ ] Repetir com `BB_CLOTH_TIME=0 BB_STEADY_CLOTH=0` no lançamento e comparar: sem os patches a capa deve
       balançar de forma diferente (mais rápida/nervosa) e chutar nos engasgos.
-- [ ] `BB_STEADY_CLOTH=0` (ou `steady_cloth=0` no bbport.ini) tira só `Steady cloth`; `BB_CODE_PATCHES=0` tira os dois.
+- [ ] Sem `steady_cloth=1`, a linha `Patches:` não lista `Steady cloth`; `BB_STEADY_CLOTH=1` o põe de volta e
+      `BB_CODE_PATCHES=0` tira os dois.
+- [ ] Com `BB_FPS=uncap` e `BB_STEADY_CLOTH=1`, jogar 15 minutos: se crashar de novo em `guest offset 0x2087418`,
+      anotar no FINDINGS (confirma o crash do Steady cloth).
 - [ ] Registrar o resultado (e a comparação) em `docs/FINDINGS.md`.
 
 ## Task 1.4
@@ -100,9 +105,10 @@ dados dele; numa sessão normal não há nada para ver, então não existe passo
 Chave `steady_cloth` no launcher e no overlay do jogo. Use o diretório de dados de teste
 (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
 
-- [ ] Abrir o launcher: a chave `Steady cloth (as on PS4)` aparece em Advanced → Performance, ligada por padrão.
-- [ ] Desligar a chave e iniciar o jogo: a linha `Patches:` do log não lista `Steady cloth`, mas continua
-      listando `Steady cloth time`. O `bbport.ini` tem `steady_cloth=0`.
+- [ ] Abrir o launcher: a chave `Steady cloth (as on PS4, experimental)` aparece em Advanced → Performance,
+      desligada por padrão.
+- [ ] Com a chave desligada, a linha `Patches:` do log não lista `Steady cloth`, mas continua listando
+      `Steady cloth time`. Ligando a chave, o `bbport.ini` passa a ter `steady_cloth=1` e o log lista `Steady cloth`.
 - [ ] Abrir o overlay do jogo (⌘,), mudar qualquer opção e fechar: `steady_cloth=0` continua no `bbport.ini`.
 
 ## Fase 2

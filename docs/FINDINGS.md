@@ -2785,6 +2785,32 @@ here is measured yet; the A/B is pending, per the Task 3.1 checklist.
 - Pending: the A/B (benchmark vs the baseline; b0d4557 scene with `BB_LOG_UPLOAD_MB=5 BB_FRAME_STATS=1`; two
   20-minute 4K MetalFX runs, default vs bit 56) per the checklist. Record the runs here.
 
+### 2026-12 Supermedo port: Steady cloth crash (first launch, 2026-12-07)
+
+First game launch of branch port-supermedo (M5 MacBook Pro, 16 GB, 120 Hz ProMotion, full screen, `fps_cap`
+uncapped, scratch data dir). The loader fix (f462eff) held: 195 patch writes applied. After about 10 minutes in the
+world the game crashed: `signal 11 at guest offset 0x2087418`, address `0x7022010c800008`, on the main game
+thread. 0x2087418 is `mov rcx, [rdi+8]` in a loop walking a linked free list of the game's own heap allocator, so
+the heap had been corrupted earlier.
+
+Bisected with the same save, area and length (12-16 minutes each), all uncapped:
+
+| Run | Code patches | Result |
+|---|---|---|
+| first launch | all (Steady cloth time, Steady cloth, Plant sway, Jumps, Effects, Crash guards) | crash ~10 min |
+| `BB_CODE_PATCHES=0` | none (XML fixes on) | no crash |
+| `BB_CLOTH_TIME=0` | all but the two cloth patches | no crash, 16 min |
+| `BB_STEADY_CLOTH=0` | all but Steady cloth | no crash, 16 min |
+
+So the trigger is `scripts/cloth.py` ("Steady cloth", ported from PC fabb3ce, 7d6547c, d2063fb, 7a39487, 03094a7). Checked by reading: no cave overlaps
+(every cave and data-tail slot is disjoint), the registers it uses in the bend solvers (xmm9/10, xmm14/15) are
+unused in those functions, and the Verlet step (0x773DF0) has an rbp frame with `sub rsp, 0x48`, so the cave's
+pushes don't hit a red zone. Suspect: the physics, not the code layout: the time-corrected Verlet and the
+softened bend constraints at 120 FPS with variable frame times may blow a cloth up until Havok writes out of
+bounds. One crash only, so not proven; Steady cloth is now opt-in (bbport.ini `steady_cloth=1`,
+`BB_STEADY_CLOTH=1`, launcher "Steady cloth (as on PS4, experimental)"). MACOS_BACKLOG 1) Stability has the
+follow-up.
+
 ### 2026-12 Supermedo port: stereo level (Task 2.3)
 
 Step 1 analysis (by reading SDL3, no listening yet). `SDL_Convert71ToStereo` puts the fronts at 0.2119 and the

@@ -184,7 +184,9 @@ class CodePatchWritesTest(unittest.TestCase):
         names, stderr = list(names or []), io.StringIO()
         with mock.patch.dict(os.environ, env), contextlib.redirect_stderr(stderr), \
                 contextlib.redirect_stdout(io.StringIO()):
-            writes = patches.code_patch_writes(elf or stub_eboot(), names, settings or {}, audit or patches.PatchAudit())
+            # Steady cloth is opt-in (bbport.ini steady_cloth=1); the tests below cover it switched on.
+            settings = {'steady_cloth': '1'} if settings is None else settings
+            writes = patches.code_patch_writes(elf or stub_eboot(), names, settings, audit or patches.PatchAudit())
         return writes, names, stderr.getvalue()
 
     def test_default_applies_all_in_order(self):
@@ -201,10 +203,17 @@ class CodePatchWritesTest(unittest.TestCase):
         self.assertEqual(log, '')
 
     def test_steady_cloth_switches_drop_only_cloth(self):
-        for settings, env in (({'steady_cloth': '0'}, None), ({}, {'BB_STEADY_CLOTH': '0'})):
+        # Off by default (no key), with steady_cloth=0, and with BB_STEADY_CLOTH=0 over steady_cloth=1.
+        for settings, env in (({}, None), ({'steady_cloth': '0'}, None),
+                              ({'steady_cloth': '1'}, {'BB_STEADY_CLOTH': '0'})):
             writes, names, _ = self.run_writes(settings=settings, env=env)
             self.assertEqual(names, ['Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS', 'Crash guards'])
             self.assertTrue(writes)
+
+    def test_steady_cloth_opt_in(self):
+        for settings, env in (({'steady_cloth': '1'}, None), ({}, {'BB_STEADY_CLOTH': '1'})):
+            _, names, _ = self.run_writes(settings=settings, env=env)
+            self.assertIn('Steady cloth', names)
 
     def test_cloth_time_off_drops_only_the_cloth_pair(self):
         _, names, _ = self.run_writes(env={'BB_CLOTH_TIME': '0'})
@@ -387,6 +396,22 @@ class LoaderAdmissionTest(unittest.TestCase):
                     contextlib.redirect_stdout(io.StringIO()) as log, contextlib.redirect_stderr(io.StringIO()):
                 patches.main()
             cls.files[fps], cls.logs[fps] = out / 'patches.bin', log.getvalue()
+        # Steady cloth is opt-in: one uncapped build with steady_cloth=1 checks its cave too.
+        out = root / 'uncap-cloth'
+        out.mkdir()
+        (out / 'eboot.elf').write_bytes(elf)
+        (out / 'cloth.ini').write_text('steady_cloth=1\n')
+        args = ['patches.py', '--fps', 'uncap', '--out', str(out), '--settings', str(out / 'cloth.ini'),
+                '--game-dir', str(out)]
+        with mock.patch.dict(os.environ, clean, clear=True), mock.patch.object(sys, 'argv', args), \
+                contextlib.redirect_stdout(io.StringIO()) as log, contextlib.redirect_stderr(io.StringIO()):
+            patches.main()
+        cls.files['uncap-cloth'], cls.logs['uncap-cloth'] = out / 'patches.bin', log.getvalue()
+
+    def test_opt_in_steady_cloth_passes_the_loader_rule(self):
+        self.assertIn("'Steady cloth'", self.logs['uncap-cloth'])
+        for offset, data in read_patch_file(self.files['uncap-cloth'].read_bytes()):
+            self.assertTrue(loader_accepts(offset, len(data)), f'write {offset:#x}+{len(data)}')
 
     @classmethod
     def tearDownClass(cls):
@@ -395,7 +420,8 @@ class LoaderAdmissionTest(unittest.TestCase):
     def test_default_patch_file_has_the_code_patches(self):
         for fps in self.PRESETS:
             with self.subTest(fps=fps):
-                for name in ('Steady cloth time', 'Steady cloth', 'Plant sway time', 'Jumps as at 30 FPS',
+                self.assertNotIn("'Steady cloth'", self.logs[fps])   # opt-in on the Mac
+                for name in ('Steady cloth time', 'Plant sway time', 'Jumps as at 30 FPS',
                              'Crash guards'):
                     self.assertIn(name, self.logs[fps])
 
@@ -449,7 +475,7 @@ class FixesSwitchTest(unittest.TestCase):
         for name in patches.FIXES:
             self.assertIn(name, default_log)
             self.assertNotIn(name, off_log)
-        for name in patches.FPS_PRESETS['60'] + ['Steady cloth', 'Crash guards']:
+        for name in patches.FPS_PRESETS['60'] + ['Steady cloth time', 'Crash guards']:
             self.assertIn(name, default_log)
             self.assertIn(name, off_log)
         self.assertLess(len(off_writes), len(default_writes))

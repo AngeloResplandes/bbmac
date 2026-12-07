@@ -466,7 +466,10 @@ def code_patch_writes(elf, names, settings, audit):
     """The port's own code patches (Supermedo/bloodborne_pc), each checked against the 1.09
     bytes it replaces and skipped with a log line otherwise. Order matters: cloth.py reads
     cloth_time.py's steady time. Switches: BB_CLOTH_TIME,
-    BB_STEADY_CLOTH, BB_FOLIAGE_TIME, BB_AIR_DRAG, BB_EFFECT_TIME, BB_CRASH_GUARDS (=0 turns each off)."""
+    BB_FOLIAGE_TIME, BB_AIR_DRAG, BB_EFFECT_TIME, BB_CRASH_GUARDS (=0 turns each off). Steady cloth is
+    opt-in on the Mac (bbport.ini steady_cloth=1 or BB_STEADY_CLOTH=1; BB_STEADY_CLOTH=0 wins): with it
+    the game crashed in a heap free-list walk (0x2087418) after about 10 minutes uncapped on a
+    120 Hz MacBook Pro, and not in three runs without it (docs/FINDINGS.md, 2026-12-07)."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import cave
     writes = []
@@ -488,7 +491,7 @@ def code_patch_writes(elf, names, settings, audit):
         return []
     import cloth_time
     steady = os.environ.get('BB_CLOTH_TIME') != '0' and add('Steady cloth time', cloth_time)
-    if steady and settings.get('steady_cloth', '1') != '0' and os.environ.get('BB_STEADY_CLOTH') != '0':
+    if steady and (os.environ.get('BB_STEADY_CLOTH') or settings.get('steady_cloth', '0')) == '1':
         import cloth
         add('Steady cloth', cloth)
     if os.environ.get('BB_FOLIAGE_TIME') != '0':
