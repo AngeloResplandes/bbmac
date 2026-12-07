@@ -32,7 +32,10 @@ Effects, controls, full screen, live resolution, field of view, cheats and mods 
 
 ## Calibration
 
-The constants are provisional: 2.1 comes from the M4 Max (1080p native ~62 FPS, 2026-10-13) and the
-generation factors from Apple's published GPU gains. Each measured Mac goes into docs/FINDINGS.md
+The constants are provisional: 2.1 was anchored on the early M4 Max measurement (1080p native ~62 FPS,
+2026-10-13); current builds stand at ~124 FPS there (game-CPU-limited, docs/FINDINGS.md "Standing
+uncapped at 1080p"), so the estimate is about 2x low for Pro/Max/Ultra chips until recalibrated.
+Recalibration re-anchors 2.1 on a current benchmark; the M5 measurement then checks the generation
+factor. The generation factors come from Apple's published GPU gains. Each measured Mac goes into docs/FINDINGS.md
 ("Recommended settings calibration"); adjust `generationFactors` (and the test table in
 `launcher/Tests/main.swift`) when a measured capacity is more than 25% from the estimate.

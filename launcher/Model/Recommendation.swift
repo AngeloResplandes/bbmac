@@ -57,8 +57,9 @@ enum Recommendation {
     static let generationFactors: [Int: Double] = [1: 1.0, 2: 1.15, 3: 1.35, 4: 1.5, 5: 1.8]
     /// When IOKit gives no core count: the smallest common configuration of each variant.
     static let defaultGPUCores: [MacHardware.Variant: Int] = [.base: 8, .pro: 14, .max: 30, .ultra: 60]
-    /// Rendered megapixels × FPS per M1-equivalent GPU core (provisional; the M4 Max ran 1080p
-    /// native at ~62 FPS: 40 cores × 1.5 × 2.1 = 126 ≈ 62 × 2.07).
+    /// Rendered megapixels × FPS per M1-equivalent GPU core (provisional). Anchored on the
+    /// 2026-10-13 M4 Max measurement (1080p native ~62 FPS: 40 cores × 1.5 × 2.1 = 126 ≈ 62 × 2.07).
+    /// Current builds run about 2x that, so the estimate is conservative until recalibrated.
     static let megapixelFPSPerCore = 2.1
     /// Room for heavier scenes than the measurement (1% lows, the city's tessellation).
     static let safety = 0.85

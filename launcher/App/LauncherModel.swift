@@ -78,11 +78,16 @@ final class LauncherModel: ObservableObject {
             .sink { [weak self] _ in self?.displays = Self.connectedDisplays() }
     }
 
+    /// The display UUID string the game's `display` setting uses.
+    private static func displayUUID(_ screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
     private static func connectedDisplays() -> [GameDisplay] {
         NSScreen.screens.enumerated().compactMap { index, screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
-                  let text = CFUUIDCreateString(nil, uuid) as String? else { return nil }
+            guard let text = displayUUID(screen) else { return nil }
             return GameDisplay(uuid: text, name: index == 0 ? "\(screen.localizedName) (main)" : screen.localizedName)
         }
     }
@@ -171,14 +176,16 @@ final class LauncherModel: ObservableObject {
         }
     }
 
-    /// The main display's size in pixels (outputs larger than it are not recommended).
-    private var mainDisplaySize: PixelSize? {
-        NSScreen.main.map { PixelSize(Int($0.frame.width * $0.backingScaleFactor), Int($0.frame.height * $0.backingScaleFactor)) }
+    /// The size in pixels of the display the game opens on (settings.display, else the main
+    /// display); outputs larger than it are not recommended.
+    private var gameDisplaySize: PixelSize? {
+        let screen = NSScreen.screens.first { Self.displayUUID($0) == settings.display } ?? NSScreen.screens.first
+        return screen.map { PixelSize(Int($0.frame.width * $0.backingScaleFactor), Int($0.frame.height * $0.backingScaleFactor)) }
     }
 
     private func makeRecommendation() -> RecommendedProfile {
         let runs = Benchmark.folder(home: URL(fileURLWithPath: NSHomeDirectory()))
-        return Recommendation.profile(for: hardware, display: mainDisplaySize,
+        return Recommendation.profile(for: hardware, display: gameDisplaySize,
                                       benchmark: Recommendation.latestBenchmark(in: runs, for: hardware))
     }
 

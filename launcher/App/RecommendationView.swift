@@ -11,7 +11,10 @@ struct RecommendationView: View {
 
     private var basisText: String {
         switch profile.basis {
-        case .estimated: "Estimated for this chip. Run Benchmark… for a recommendation measured on this Mac."
+        case .estimated:
+            model.benchmarkProblem != nil
+                ? "Estimated for this chip."
+                : "Estimated for this chip. Run Benchmark… for a recommendation measured on this Mac."
         case let .measured(date): "Measured by this Mac's benchmark of \(date)."
         }
     }

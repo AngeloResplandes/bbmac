@@ -1124,6 +1124,10 @@ do {
            PixelSize(1920, 1080), .off, 0, .fps60, "fast enough for native 1080p")
     expect(Recommendation.profile(capacity: 40 * bm, memoryGB: 16, display: nil, basis: .estimated),
            PixelSize(1920, 1080), .metalfx, 1, .fps60, "1080p MetalFX Quality")
+    expect(Recommendation.profile(capacity: 300, memoryGB: 16, display: nil, basis: .estimated),
+           PixelSize(1920, 1080), .off, 0, .fps60, "16 GB: held to 1080p however fast")
+    expect(Recommendation.profile(capacity: 300, memoryGB: 8, display: nil, basis: .estimated),
+           PixelSize(1280, 720), .off, 0, .fps60, "8 GB: held to 720p however fast")
     let slow = Recommendation.profile(capacity: 5, memoryGB: 16, display: nil, basis: .estimated)
     expect(slow, PixelSize(1280, 720), .metalfx, 1, .fps30, "nothing fits: the floor")
     check(slow.belowMinimum, "below the minimum")

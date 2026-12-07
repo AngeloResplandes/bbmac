@@ -51,7 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let play = CommandLine.arguments.contains("--play") && model.canPlay
         // Asked before the game too: players who turned the window off would never see it.
         model.askAboutUpdatesIfNeeded()
-        if play || (!wantsWindow && model.canSkipWindow) {
+        // The recommended-settings question for a different Mac needs the window.
+        if play || (!wantsWindow && model.canSkipWindow && !model.showingRecommendation) {
             direct = true
             // The daily check runs in the background while the game plays (started here, not
             // later: its save() must not rewrite bbport.ini while the game's menu may change it).
