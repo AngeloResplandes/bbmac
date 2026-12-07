@@ -8,6 +8,9 @@
 #   BB_DATA_DIR=/path/to/data        saves, shader caches and bbport.ini
 #                                    (default: ~/Library/Application Support/Bloodborne)
 # Any other run.sh variable (BB_FPS, BB_CONFIG, ...) can be set there too.
+#   BB_DLC_DIR=/path/to/dlc          optional: a folder with one subfolder per dumped add-on, named by
+#                                    its entitlement label (SPEXPANSIONDLC03, The Old Hunters, base game
+#                                    only). <data>/user/addcont/<title id>/ is always scanned too.
 set -uo pipefail
 cd -- "$(dirname -- "$0")" || exit 1
 

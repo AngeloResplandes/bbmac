@@ -2757,6 +2757,7 @@ Machine: Apple M5, 16 GB, macOS 27.2.1. Dependencies rebuilt from scratch (x86-6
   checklist (`docs/superpowers/plans/2026-12-07-supermedo-port-checklist.md`, Phase 0). 16 GB is the
   memory class of the open "FPS sinks over long sessions" and first-cutscene reports, so watch memory
   in the benchmark as well as frame times.
+- Task 2.4 (DLC): not verified in game (the user's dump is GOTY).
 
 ### 2026-12 Supermedo port: stereo level (Task 2.3)
 

@@ -159,3 +159,14 @@ Com `BB_AUDIO_STATS=1`, cada linha `Audio stats port N` (a cada 5 s) traz `under
       0 dBFS em estéreo e compare o `clipped`).
 - [ ] Com saída de 8 canais (ou 5.1) o caminho antigo continua igual: `audio port N opened (... 8 ch -> 8 ch ...)`
       (nível padrão inalterado, fator 0,60; o clamp agora é duro em vez do soft clip antigo).
+
+## Task 2.4
+
+`sceAppContentGetAddcontInfoList` agora informa como instaladas as pastas de add-on em `BB_DLC_DIR` (uma pasta por
+add-on, com o nome do rótulo, p. ex. `SPEXPANSIONDLC03`) e em `<data>/user/addcont/<title id>/`. Cada rótulo conta uma vez.
+
+- [ ] Com um dump do jogo base (não GOTY) e a pasta `SPEXPANSIONDLC03` em `<data>/user/addcont/<title id>/`, o log
+      mostra `Runtime: AppContent add-ons reported installed: 1` e o item que dá acesso à DLC (The Old Hunters)
+      aparece no jogo.
+- [ ] Com um dump GOTY (como o CUSA03173), confira que nada muda e que nenhum erro de add-on aparece no log
+      (sem a pasta `addcont`, a contagem continua 0).
