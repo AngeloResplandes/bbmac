@@ -437,6 +437,9 @@ void PipelineCache::WarmUp() {
     Storage::DataBase::Instance().Load(Storage::BlobType::ShaderProfile, "profile", profile_data);
     if (profile_data.empty()) {
         std::printf("Pipeline cache: new, for shader build %s\n", BB_SHADER_BUILD);
+        // Without a profile, whatever is in the directory (a crash in the middle of a Clear, or
+        // another build's files) is not this build's: never adopted.
+        Storage::DataBase::Instance().Clear();
         start_cache();
         return;
     }

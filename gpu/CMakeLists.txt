@@ -151,7 +151,8 @@ list(FILTER VIDEO_CORE EXCLUDE REGEX "renderer_metal/")
 
 # bbport: the shader build, a fingerprint of the sources that decide what the pipeline caches
 # hold (the recompiler, the registers it reads, the pipeline keys and their serialization, and
-# the Metal side that turns shaders into pipelines). The shader cache (vk_pipeline_serialization.cpp)
+# the Metal side that turns shaders into pipelines and describes them, the headers the recompiler
+# includes from outside its directory, and the pinned dependency versions). The shader cache (vk_pipeline_serialization.cpp)
 # and the Metal pipeline archive (mtl_pso_cache.mm) keep it and are rebuilt when another build
 # wrote them. It comes from the contents of the sources only: the x86-64 build (out/gpu) and the
 # arm64 one (out/gpu-arm64, whose host writes the caches) get the same value. Line ends do not
@@ -167,14 +168,18 @@ file(GLOB_RECURSE BB_SHADER_BUILD_SOURCES CONFIGURE_DEPENDS
     shadps4/video_core/renderer_vulkan/vk_graphics_pipeline.*
     shadps4/video_core/renderer_vulkan/vk_compute_pipeline.*
     shadps4/video_core/renderer_vulkan/vk_shader_util.*
-    shadps4/video_core/renderer_metal/mtl_spirv_*
-    shadps4/video_core/renderer_metal/mtl_specialize.*
-    shadps4/video_core/renderer_metal/mtl_shader.*
-    shadps4/video_core/renderer_metal/mtl_compiled_shader.mm
-    shadps4/video_core/renderer_metal/mtl_pipeline_build.*
-    shadps4/video_core/renderer_metal/mtl_render_pipeline.*
+    shadps4/video_core/renderer_vulkan/liverpool_to_vk.*
+    shadps4/video_core/renderer_metal/mtl_*
     shadps4/video_core/renderer_metal/vk_to_mtl.*
+    shadps4/video_core/buffer_cache/buffer_cache.h
+    shim/bbport_toggles.h shim/bbport_threads.h shim/bbport_guest_memory.h
+    shim/core/emulator_settings.h
+    shadps4/core/libraries/kernel/process.h
     shadps4/common/serdes.h)
+# The pinned third-party versions (SPIRV-Cross turns the SPIR-V into the MSL the archive keeps): a
+# bump in the script is a new build. The whole script is hashed, a change to it only costs a rebuild.
+list(APPEND BB_SHADER_BUILD_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/macos/bootstrap_deps.sh")
+list(REMOVE_DUPLICATES BB_SHADER_BUILD_SOURCES)
 list(SORT BB_SHADER_BUILD_SOURCES)
 set(BB_SHADER_BUILD_HASHES "")
 foreach(source IN LISTS BB_SHADER_BUILD_SOURCES)

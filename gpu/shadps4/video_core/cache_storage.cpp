@@ -290,9 +290,20 @@ void DataBase::Clear() {
     }
     std::error_code ec;
     u64 removed = 0;
-    for (const auto& entry : std::filesystem::directory_iterator(cache_path, ec)) {
-        if (entry.is_regular_file(ec) && std::filesystem::remove(entry.path(), ec)) {
-            ++removed;
+    // The profile and the build mark go last: a crash in the middle leaves them behind, so the
+    // next start sees the old cache as it was (a mismatch) and clears again, never a half-cleared
+    // one that still looks valid. (The Metal archive under metal/ is not touched here: it keeps its
+    // own build file and rebuilds itself on a mismatch, mtl_pso_cache.mm.)
+    const auto is_mark = [](const std::filesystem::path& path) {
+        const auto name = path.filename().string();
+        return name == "profile.bin" || name == "build.bin";
+    };
+    for (const bool marks : {false, true}) {
+        for (const auto& entry : std::filesystem::directory_iterator(cache_path, ec)) {
+            if (is_mark(entry.path()) == marks && entry.is_regular_file(ec) &&
+                std::filesystem::remove(entry.path(), ec)) {
+                ++removed;
+            }
         }
     }
     LOG_WARNING(Render, "Pipeline cache cleared ({} files): it is rebuilt for this build", removed);

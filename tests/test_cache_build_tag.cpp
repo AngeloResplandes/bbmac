@@ -65,6 +65,16 @@ int main() {
     // The empty build never matches an empty tag.
     EXPECT(CacheBuildTag::Verify(archive, "") == Check::Mismatch);
 
+    // No tag present (an archive from before the mark): not a match, and the constructor's answer
+    // to anything but a match is Discard, which leaves neither file.
+    fs::remove(tag);
+    WriteRaw(archive, "metal archive bytes");
+    EXPECT(CacheBuildTag::Verify(archive, "bbbbbbbbbbbbbbbb") == Check::Missing);
+    CacheBuildTag::Discard(archive);
+    EXPECT(!fs::exists(archive) && !fs::exists(tag));
+    WriteRaw(archive, "metal archive bytes");
+    EXPECT(CacheBuildTag::Write(archive, "bbbbbbbbbbbbbbbb"));
+
     // Discard removes both.
     CacheBuildTag::Discard(archive);
     EXPECT(!fs::exists(archive) && !fs::exists(tag));

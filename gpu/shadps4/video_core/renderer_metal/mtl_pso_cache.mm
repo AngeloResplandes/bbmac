@@ -263,6 +263,10 @@ PsoCache::PsoCache(Device& device_, std::filesystem::path cache_dir)
         std::error_code ec;
         std::filesystem::create_directories(cache_dir, ec);
         bool exists = std::filesystem::exists(archive_path, ec);
+        if (!exists) {
+            // No archive: a tag left beside nothing must not pair with the next one written.
+            std::filesystem::remove(CacheBuildTag::TagPath(archive_path), ec);
+        }
         // bbport: an archive another build wrote (or one from before the mark: no build file
         // beside it) is not loaded: the pipelines in it came from another build's shaders.
         // Metal's own file has no room for the mark, so it sits beside it (cache_build_tag.h);
@@ -409,6 +413,10 @@ bool PsoCache::WriteArchive() {
                 serializeToURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:temp.c_str()]]
                          error:&ns_error];
             if (ok) {
+                // The old tag goes first: a crash between the rename and the new tag leaves an
+                // archive without one (rebuilt), never one under another build's tag.
+                std::filesystem::remove(CacheBuildTag::TagPath(archive_path), ec);
+                ec.clear();
                 std::filesystem::rename(temp, archive_path, ec);
             }
             if (!ok || ec) {
