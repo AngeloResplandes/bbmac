@@ -170,3 +170,40 @@ add-on, com o nome do rótulo, p. ex. `SPEXPANSIONDLC03`) e em `<data>/user/addc
       aparece no jogo.
 - [ ] Com um dump GOTY (como o CUSA03173), confira que nada muda e que nenhum erro de add-on aparece no log
       (sem a pasta `addcont`, a contagem continua 0).
+
+## Fase 3
+
+## Task 3.1
+
+Sete correções do texture cache vindas do PC (`5ad7b47` a `4009083`): imagens escritas pela GPU deixam de ser
+cobertas por memória velha do jogo, imagens que nunca mudam de endereço (SlotVector estável), views limitadas à
+imagem, hash só de memória mapeada, e o coletor só conta as marcas de pressão/crítica quando evictar texturas
+consegue aliviá-las (`BbToggle::GcRelievable`, bit 56 no `BB_TOGGLE_FILE`, volta à regra antiga). Use o diretório
+de dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+- [ ] Criar um personagem novo: o preview da criação de personagem aparece certo e continua certo depois do
+      primeiro quadro (no PC ele ficava preto após um quadro: textura 1x1 de exposição escrita pela GPU e
+      sobrescrita pela memória velha). Girar e dar zoom no personagem: nenhum halo escuro (ghosting) em volta
+      dele, nem crescendo com o zoom.
+- [ ] Jogar 30 minutos com `BB_FRAME_STATS=1`, passando por várias áreas (Sonho do Caçador, Yharnam Central,
+      uma lanterna para outra área). No overlay (⌘,) a memória da GPU sobe ao entrar em áreas novas e depois se
+      estabiliza; não cresce sem parar. No `game.log`, as linhas `GPU memory: ... MiB allocated ... collector
+      usage ... MiB, trigger ... MiB, N images freed` mostram o mesmo: o `collector usage` oscila, não sobe a
+      sessão inteira.
+- [ ] Linhas novas no `game.log` (do `4009083` e do `5ad7b47`):
+      - uma vez no início: `Texture budget: <budget> MiB, resident buffers charged as ... ; marks A / B / C MiB
+        (collect / pressure / critical)`. Anote os três números (num Mac de 16 GB devem ficar bem abaixo do
+        budget).
+      - evicções pela regra de ociosidade (no máximo a cada 5 s): `Texture cache: X of Y MiB: N idle images
+        evicted since the last report (textures T MiB)`. Esperado: aparecem ao sair de uma área (texturas sem
+        uso há `BB_GC_IDLE_SECONDS`, 20 s), em rajadas, e somem quando você fica parado numa área. Centenas por
+        minuto o tempo todo é o sintoma que o PC corrigiu: anote e compare com a regra antiga: escreva
+        `72057594037927936` (bit 56, `GcRelievable`) no arquivo de `BB_TOGGLE_FILE`.
+      - sob pressão: `Texture cache: memory pressure, X of Y MiB (critical Z): N images evicted, M written back
+        since the last report; K old GPU-written tiled images kept (S MiB)`. Esperado: raro num Mac de 16 GB;
+        se aparecer, X deve cair para baixo de Y em poucos relatórios e o `kept` não deve crescer sem parar.
+      - `Texture cache: view mips ... clamped to image ...` (no máximo 8 vezes): só informativo; antes era uma
+        view fora da imagem. Se aparecer, anote o endereço e a área.
+- [ ] Benchmark A/B contra a linha de base da Task 0.1 (mesmos ajustes): o FPS médio fica dentro de ±2% e o
+      1% low não piora. Anote no docs/FINDINGS.md (seção "Supermedo port: texture cache") o FPS, o 1% low e
+      a memória do `bbgpu-host` no fim do percurso, junto com o número de linhas `idle images evicted` da sessão.
