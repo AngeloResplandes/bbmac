@@ -6,6 +6,7 @@
 /* The settings menu of the GPU library restarts through probe.c, which tests do not link. */
 void runtime_restart(void) { abort(); }
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -666,6 +667,42 @@ static void test_nonsave_write_has_no_temp(void) {
     unlink(file); assert(rmdir(dir) == 0);
 }
 
+/* AudioOut 7.1 -> stereo fold (src/runtime_audio.c, BB_TEST_HOOKS). SDL's own matrix would put
+ * the fronts at ~0.21; the game's mix lives there, so ours keeps them at unity. */
+extern void runtime_audio_downmix_for_test(const float in[8], float *out, int n);
+static int near_f(float a,float b) { return fabsf(a-b)<1e-4f; }
+static void test_audio_downmix(void) {
+    float out[8];
+    /* PS4 order: L R C LFE SL SR BL BR. Front L/R only: unity, nothing leaks across. */
+    const float fronts[8]={0.5f,-0.25f,0,0,0,0,0,0};
+    runtime_audio_downmix_for_test(fronts,out,2);
+    assert(near_f(out[0],0.5f) && near_f(out[1],-0.25f));
+    /* Center only: -3 dB into both sides. */
+    const float center[8]={0,0,1.f,0,0,0,0,0};
+    runtime_audio_downmix_for_test(center,out,2);
+    assert(near_f(out[0],0.70710678f) && near_f(out[1],0.70710678f));
+    /* Surrounds fold -3 dB to their own side. */
+    const float sl[8]={0,0,0,0,1.f,0,0,0}, br[8]={0,0,0,0,0,0,0,1.f};
+    runtime_audio_downmix_for_test(sl,out,2);
+    assert(near_f(out[0],0.70710678f) && near_f(out[1],0.f));
+    runtime_audio_downmix_for_test(br,out,2);
+    assert(near_f(out[0],0.f) && near_f(out[1],0.70710678f));
+    /* LFE at -6 dB into both. */
+    const float lfe[8]={0,0,0,1.f,0,0,0,0};
+    runtime_audio_downmix_for_test(lfe,out,2);
+    assert(near_f(out[0],0.5f) && near_f(out[1],0.5f));
+    /* Full scale clamps to +-1: no wraparound, no value past the rails. */
+    const float loud[8]={1.f,-1.f,1.f,1.f,1.f,-1.f,1.f,-1.f};
+    runtime_audio_downmix_for_test(loud,out,2);
+    assert(out[0]==1.f && out[1]==-1.f);
+    const float over[8]={4.f,-4.f,0,0,0,0,0,0};
+    runtime_audio_downmix_for_test(over,out,2);
+    assert(out[0]==1.f && out[1]==-1.f);
+    /* 5.1 keeps C and LFE as their own channels. */
+    runtime_audio_downmix_for_test(center,out,6);
+    assert(out[2]==1.f && out[0]==0.f);
+}
+
 int main(int argc,char **argv) {
     runtime_start(0); assert(runtime_resolve("bzQExy189ZI#q#q",0)==0);
     runtime_start(1);
@@ -695,7 +732,7 @@ int main(int argc,char **argv) {
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
     test_save_commit_on_close(); test_save_stale_temp_removed_on_mount(); test_save_open_unmapped();
     test_save_failed_write_keeps_old(); test_save_close_without_write(); test_save_cleanup_spares_open_and_symlinks();
-    test_nonsave_write_has_no_temp();
+    test_nonsave_write_has_no_temp(); test_audio_downmix();
     puts("PASS: callback lifecycle, guard ABI, mutex errors, shared direct memory, memory primitives, low allocator, resolver scope, save folder");
     return 0;
 }

@@ -30,7 +30,7 @@
 #define VOLUME_0DB 32768
 
 typedef struct {
-    int used, type, channels, is_float, frames, sample_bytes, std_layout;
+    int used, type, channels, out_channels, is_float, frames, sample_bytes, std_layout;
     int32_t volume[8];
     SDL_AudioStream *stream;
     uint64_t next_deadline_ns; /* next return of sceAudioOutOutput */
@@ -54,6 +54,8 @@ static Port ports[PORTS];
 static int initialized, sdl_ready=-1;
 static size_t buffers_out, ports_opened;
 static uint64_t g_audio_underruns=0;
+static int device_channels; /* >0 playback channels, <0 query failed */
+static float master_gain=1.f; /* BB_AUDIO_GAIN */
 
 uint64_t runtime_audio_get_underruns(void) { return g_audio_underruns; }
 
@@ -64,6 +66,53 @@ static inline float soft_clip(float x) {
     if (x > 1.0f) return 1.0f - 1.0f / (1.0f + (x - 1.0f));
     if (x < -1.0f) return -1.0f + 1.0f / (1.0f + (-x - 1.0f));
     return x;
+}
+
+/* SDL's 7.1->stereo matrix multiplies the front pair by ~0.21 so a full 8ch
+ * sum stays at 1. The game's mix lives in the fronts, so a stereo Mac sounds
+ * about 13 dB quieter than everything else. Fold here, fronts at unity. */
+static float sat(float v) { return v>1.f ? 1.f : v<-1.f ? -1.f : v; }
+static float take(const void *data, int is_float, size_t index, float gain) {
+    if (is_float) { float v; memcpy(&v,(const char *)data+index*4,4); return v*gain; }
+    int16_t s; memcpy(&s,(const char *)data+index*2,2); return (s/32768.f)*gain;
+}
+static void put(void *dst, int is_float, size_t index, float v) {
+    v=sat(v);
+    if (is_float) { memcpy((char *)dst+index*4,&v,4); return; }
+    int16_t s=(int16_t)(v*32767.f); memcpy((char *)dst+index*2,&s,2);
+}
+/* `in` is PS4 order (L R C LFE SL SR BL BR); `out` gets n device channels. */
+static void fold8(const float in[8], float *out, int n) {
+    memset(out,0,(size_t)n*sizeof(float));
+    const float L=in[0], R=in[1], C=in[2], LFE=in[3], SL=in[4], SR=in[5], BL=in[6], BR=in[7];
+    const float k=0.70710678f;
+    switch (n) {
+    case 1: out[0]=0.5f*((L+R)+2.f*k*C+LFE+k*(SL+SR+BL+BR)); break;
+    case 2:
+        out[0]=L+k*C+0.5f*LFE+k*SL+k*BL;
+        out[1]=R+k*C+0.5f*LFE+k*SR+k*BR;
+        break;
+    case 3: out[0]=L+k*C+k*SL+k*BL; out[1]=R+k*C+k*SR+k*BR; out[2]=LFE; break; /* 2.1 */
+    case 4: out[0]=L+k*C+0.5f*LFE+k*SL; out[1]=R+k*C+0.5f*LFE+k*SR; out[2]=BL; out[3]=BR; break;
+    case 5: out[0]=L+k*C+k*SL; out[1]=R+k*C+k*SR; out[2]=LFE; out[3]=BL; out[4]=BR; break;
+    case 6: out[0]=L; out[1]=R; out[2]=C; out[3]=LFE; out[4]=BL+k*SL; out[5]=BR+k*SR; break; /* 5.1 */
+    default: out[0]=L; out[1]=R; out[2]=C; out[3]=LFE; out[4]=k*(BL+BR); out[5]=SL; out[6]=SR; break; /* 6.1 */
+    }
+    for (int i=0;i<n;++i) out[i]=sat(out[i]);
+}
+#ifdef BB_TEST_HOOKS
+/* Compiled only into tests/test_runtime.c. */
+void runtime_audio_downmix_for_test(const float in[8], float *out, int n) { fold8(in,out,n); }
+#endif
+static void audio_levels(void) {
+    if (device_channels) return;
+    const char *env=getenv("BB_AUDIO_GAIN");
+    if (env && env[0]) { char *end=NULL; float g=strtof(env,&end); if (end!=env && g>0.f && g<=8.f) master_gain=g; }
+    SDL_AudioSpec spec;
+    if (SDL_GetAudioDeviceFormat(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,NULL) && spec.channels>=1 && spec.channels<=8)
+        device_channels=spec.channels;
+    else device_channels=-1;
+    printf("Runtime: audio device %d ch, gain %.2f\n", device_channels>0 ? device_channels : 0, master_gain);
 }
 
 static int sdl_audio(void) {
@@ -121,13 +170,17 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
     Port *p=&ports[id];
     memset(p,0,sizeof(*p));
     host_mutex_init(&p->lock);
-    p->used=1; p->type=type; p->channels=channels[format]; p->is_float=format>=3 && format!=6;
+    p->used=1; p->type=type; p->channels=channels[format]; p->out_channels=p->channels; p->is_float=format>=3 && format!=6;
     p->sample_bytes=p->is_float ? 4 : 2; p->frames=(int)length; p->std_layout=format>=6;
     for (int c=0;c<8;++c) p->volume[c]=VOLUME_0DB;
     if (sdl_audio()) {
-        SDL_AudioSpec spec={p->is_float ? SDL_AUDIO_F32 : SDL_AUDIO_S16, p->channels, 48000};
+        audio_levels();
+        int out=p->channels;
+        if (device_channels>0 && device_channels<p->channels) out=device_channels;
+        SDL_AudioSpec spec={p->is_float ? SDL_AUDIO_F32 : SDL_AUDIO_S16, out, 48000};
         p->stream=SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,&spec,NULL,NULL);
         if (p->stream) {
+            p->out_channels=out;
             SDL_ResumeAudioStreamDevice(p->stream);
             /* Prefill buffer periods of silence to give initial playback headroom (configurable via BB_AUDIO_PREFILL, default 2) */
             int prefill_count = 2;
@@ -137,7 +190,7 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
                 if (pf >= 1 && pf <= 8) prefill_count = pf;
             }
             unsigned char silence[2048*8*4]={0};
-            size_t prefill_bytes=(size_t)p->frames*(size_t)p->channels*(size_t)p->sample_bytes*(size_t)prefill_count;
+            size_t prefill_bytes=(size_t)p->frames*(size_t)p->out_channels*(size_t)p->sample_bytes*(size_t)prefill_count;
             if (prefill_bytes<=sizeof(silence)) SDL_PutAudioStreamData(p->stream,silence,(int)prefill_bytes);
         } else {
             fprintf(stderr,"Runtime: SDL audio stream failed (%s); port %d uses the timer sink\n",SDL_GetError(),id);
@@ -152,7 +205,7 @@ static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_
     }
     ++ports_opened;
     host_unlock(&table_lock);
-    printf("Runtime: audio port %d opened (type %d, %d ch, %s, %u frames)\n",id,type,p->channels,p->is_float ? "float" : "s16",length);
+    printf("Runtime: audio port %d opened (type %d, %d ch -> %d ch, %s, %u frames)\n",id,type,p->channels,p->out_channels,p->is_float ? "float" : "s16",length);
     return (type<<16) | id | 0x20000000;
 }
 
@@ -180,45 +233,70 @@ static int32_t output_port(int32_t handle, const void *data, int pace) {
     host_unlock(&table_lock);
     if (!p) return error;
     host_lock(&p->lock);
-    size_t samples=(size_t)p->frames*(size_t)p->channels, bytes=samples*(size_t)p->sample_bytes;
+    size_t samples=(size_t)p->frames*(size_t)p->channels;
+    size_t bytes=(size_t)p->frames*(size_t)p->out_channels*(size_t)p->sample_bytes; /* what goes to SDL */
     uint64_t period=(uint64_t)p->frames*1000000000u/48000u;
     if (data) {
-        /* Apply per-channel volume, channel remap, and soft-knee saturation to prevent harsh clipping */
+        /* Per-channel volume, then soft-knee saturation to prevent harsh clipping.
+         * When the device has fewer channels than the port, fold here with the
+         * fronts at unity; otherwise map PS4 8ch (L R C LFE SL SR BL BR) to SDL 7.1. */
         unsigned char converted[2048*8*4];
-        static const int remap[8]={0,1,2,3,6,7,4,5};
-        float master_gain=(p->channels==8) ? 0.60f : 1.0f;
-        for (size_t f=0;f<(size_t)p->frames;++f) for (int c=0;c<p->channels;++c) {
-            int target=p->channels==8 && !p->std_layout ? remap[c] : c;
-            size_t from=f*(size_t)p->channels+(size_t)c, to=f*(size_t)p->channels+(size_t)target;
-            float gain=((float)p->volume[c]/VOLUME_0DB)*master_gain;
-            if (p->is_float) {
-                float v; memcpy(&v,(const char *)data+from*4,4);
-                v*=gain;
-                v=soft_clip(v);
-                if (p->stats) {
-                    ++p->stat_samples;
-                    if (!isfinite(v)) ++p->stat_nonfinite;
-                    else {
-                        float magnitude=fabsf(v);
+        if (p->out_channels!=p->channels) {
+            static const int from_std[8]={0,1,2,3,6,7,4,5}; /* SDL order -> PS4 L R C LFE SL SR BL BR */
+            for (size_t f=0;f<(size_t)p->frames;++f) {
+                float in[8]={0}, out[8]={0};
+                for (int s=0;s<p->channels && s<8;++s) {
+                    int guest=p->channels==8 && p->std_layout ? from_std[s] : s;
+                    float gain=(float)p->volume[guest]/VOLUME_0DB*master_gain;
+                    in[s]=take(data,p->is_float,f*(size_t)p->channels+(size_t)guest,gain);
+                }
+                fold8(in,out,p->out_channels);
+                for (int c=0;c<p->out_channels;++c) {
+                    put(converted,p->is_float,f*(size_t)p->out_channels+(size_t)c,out[c]);
+                    if (p->stats) {
+                        ++p->stat_samples;
+                        float magnitude=fabsf(out[c]);
                         if (magnitude>p->stat_peak) p->stat_peak=magnitude;
-                        p->stat_energy+=(double)v*(double)v;
+                        p->stat_energy+=(double)out[c]*(double)out[c];
                     }
                 }
-                memcpy(converted+to*4,&v,4);
-            } else {
-                int16_t v; memcpy(&v,(const char *)data+from*2,2);
-                float fv=((float)v/32768.0f)*gain;
-                fv=soft_clip(fv);
-                if (p->stats) {
-                    ++p->stat_samples;
-                    float magnitude=fabsf(fv);
-                    if (magnitude>p->stat_peak) p->stat_peak=magnitude;
-                    p->stat_energy+=(double)fv*(double)fv;
+            }
+        } else {
+            static const int remap[8]={0,1,2,3,6,7,4,5};
+            const float port_gain=(p->channels==8 ? 0.60f : 1.0f)*master_gain;
+            for (size_t f=0;f<(size_t)p->frames;++f) for (int c=0;c<p->channels;++c) {
+                int target=p->channels==8 && !p->std_layout ? remap[c] : c;
+                size_t from=f*(size_t)p->channels+(size_t)c, to=f*(size_t)p->channels+(size_t)target;
+                float gain=((float)p->volume[c]/VOLUME_0DB)*port_gain;
+                if (p->is_float) {
+                    float v; memcpy(&v,(const char *)data+from*4,4);
+                    v*=gain;
+                    v=soft_clip(v);
+                    if (p->stats) {
+                        ++p->stat_samples;
+                        if (!isfinite(v)) ++p->stat_nonfinite;
+                        else {
+                            float magnitude=fabsf(v);
+                            if (magnitude>p->stat_peak) p->stat_peak=magnitude;
+                            p->stat_energy+=(double)v*(double)v;
+                        }
+                    }
+                    memcpy(converted+to*4,&v,4);
+                } else {
+                    int16_t v; memcpy(&v,(const char *)data+from*2,2);
+                    float fv=((float)v/32768.0f)*gain;
+                    fv=soft_clip(fv);
+                    if (p->stats) {
+                        ++p->stat_samples;
+                        float magnitude=fabsf(fv);
+                        if (magnitude>p->stat_peak) p->stat_peak=magnitude;
+                        p->stat_energy+=(double)fv*(double)fv;
+                    }
+                    int32_t iv=(int32_t)(fv*32767.0f);
+                    if (iv>32767) iv=32767; else if (iv<-32768) iv=-32768;
+                    int16_t sv=(int16_t)iv;
+                    memcpy(converted+to*2,&sv,2);
                 }
-                int32_t iv=(int32_t)(fv*32767.0f);
-                if (iv>32767) iv=32767; else if (iv<-32768) iv=-32768;
-                int16_t sv=(int16_t)iv;
-                memcpy(converted+to*2,&sv,2);
             }
         }
         if (p->dump) fwrite(converted,1,bytes,p->dump);
