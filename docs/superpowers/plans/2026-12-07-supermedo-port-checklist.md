@@ -120,3 +120,14 @@ substitui o arquivo num único `rename` ao fechar. Use o diretório de dados de 
 - [ ] Matar o jogo durante um save: acender uma lanterna e, na hora de salvar, `kill -9` no `bb-probe`. Na próxima
       inicialização o log mostra `Runtime: removed ... (a save interrupted earlier ...)` se havia cópia, o save
       carrega normalmente e nenhum `*.bbtmp` sobra.
+
+## Task 2.2
+
+Chamadas de memória (`sceKernelAllocateDirectMemory`, `MapDirectMemory`, `MapFlexibleMemory`, `ReserveVirtualRange`,
+`BatchMap`/`BatchMap2`, `VirtualQuery`, `QueryMemoryProtection`, `GetDirectMemoryType`) leem os argumentos do jogo antes
+da rwlock de regiões e escrevem os resultados depois de soltá-la. Use o diretório de dados de teste
+(`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+- [ ] Teste de resistência: rodar o benchmark do launcher 3 vezes seguidas. Nenhum `Hang:` e nenhum
+      "no new frame for 30 seconds" no `game.log` de cada sessão.
+- [ ] O FPS médio de cada uma das 3 execuções fica dentro de ±2% da linha de base da Task 0.1.

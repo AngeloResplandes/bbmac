@@ -230,6 +230,54 @@ static void direct_memory(void) {
     assert(*(uint64_t *)x==0); /* released allocation does not leak previous data */
     assert(release(a,length)==0); /* release also unmaps owned mapping */
 }
+/* Results reach the game's structs after the region lock is released: values must be unchanged. */
+static void memory_results(void) {
+    typedef struct { uintptr_t start, end; uint64_t offset; int32_t protection, memory_type; uint32_t flags; char name[32]; } QueryInfo;
+    typedef int32_t (ABI *Query)(const void *, int, QueryInfo *, uint64_t);
+    typedef int32_t (ABI *TypeOf)(uint64_t, int *, void **, void **);
+    typedef int32_t (ABI *ProtectionOf)(void *, void **, void **, uint32_t *);
+    typedef int32_t (ABI *Flexible)(void **, uint64_t, int, int);
+    typedef int32_t (ABI *Reserve)(void **, uint64_t, int, uint64_t);
+    Allocate alloc=GET(Allocate,"rTXw65xmLIA#p#J");
+    Map map=GET(Map,"L-Q3LEjIbgA#p#J");
+    Unmap unmap=GET(Unmap,"cQke9UuBQOk#p#J");
+    Release release=GET(Release,"MBuItvba6z8#p#J");
+    Query query=GET(Query,"rVjRvHJ0X6c#p#J");
+    TypeOf type_of=GET(TypeOf,"BC+OG5m9+bw#p#J");
+    ProtectionOf protection_of=GET(ProtectionOf,"WFcfL2lzido#p#J");
+    Flexible flexible=GET(Flexible,"IWIBBdTHit4#p#J");
+    Reserve reserve=GET(Reserve,"7oxv3PPCumo#p#J");
+    const uint64_t length=16384;
+    int64_t a=-1;
+    assert(alloc(0,536870912,length,0,3,&a)==0);
+    void *x=NULL;
+    assert(map(&x,length,3,0,a,0)==0 && x);
+    QueryInfo info; memset(&info,0xee,sizeof(info));
+    assert(query(x,0,&info,sizeof(info))==0);
+    assert(info.start==(uintptr_t)x && info.end==(uintptr_t)x+length && info.offset==(uint64_t)a);
+    assert(info.protection==3 && info.memory_type==3 && (info.flags&18)==18 && !strcmp(info.name,"direct"));
+    memset(&info,0xee,sizeof(info));
+    assert((uint32_t)query((char *)x+length*64,0,&info,sizeof(info))==0x8002000d && info.start==0xeeeeeeeeeeeeeeee); /* untouched */
+    assert((uint32_t)query(x,0,&info,sizeof(info)-1)==0x80020016);
+    int type=-1; void *start=NULL,*end=NULL;
+    assert(type_of((uint64_t)a+4096,&type,&start,&end)==0);
+    assert(type==3 && start==(void *)(uintptr_t)a && end==(void *)(uintptr_t)(a+length));
+    assert(type_of((uint64_t)a+4096,NULL,NULL,NULL)==0);
+    assert((uint32_t)type_of((uint64_t)a+length*4,&type,&start,&end)==0x8002000d);
+    uint32_t prot=0xff; start=end=NULL;
+    assert(protection_of((char *)x+4096,&start,&end,&prot)==0);
+    assert(prot==3 && start<=x && end>=(void *)((char *)x+length));
+    void *f=NULL;
+    assert(flexible(&f,length,3,0)==0 && f);
+    memset(&info,0xee,sizeof(info));
+    assert(query(f,0,&info,sizeof(info))==0 && info.start==(uintptr_t)f && (info.flags&1) && !strcmp(info.name,"flexible"));
+    void *r=NULL;
+    assert(reserve(&r,length,0,0)==0 && r);
+    memset(&info,0xee,sizeof(info));
+    assert(query(r,0,&info,sizeof(info))==0 && info.start==(uintptr_t)r && !strcmp(info.name,"reserved"));
+    assert((uint32_t)flexible(NULL,length,3,0)==0x80020016 && (uint32_t)map(NULL,length,3,0,a,0)==0x80020016);
+    assert(unmap(r,length)==0 && unmap(f,length)==0 && unmap(x,length)==0 && release(a,length)==0);
+}
 static void memory_primitives(void) {
     typedef void *(ABI *Set)(void *,int,size_t);
     typedef void *(ABI *Copy)(void *,const void *,size_t);
@@ -553,7 +601,7 @@ int main(int argc,char **argv) {
     if (argc>1 && !strcmp(argv[1],"--rwlock-lifecycle")) { rw_lifecycle(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--rwlock-concurrency")) { rw_concurrency(); return 0; }
     if (argc>1 && !strcmp(argv[1],"--rwlock-timeouts")) { rw_timeouts(); return 0; }
-    libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_primitives();
+    libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_results(); memory_primitives();
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
     test_save_commit_on_close(); test_save_stale_temp_removed_on_mount(); test_save_open_unmapped();
     test_save_failed_write_keeps_old(); test_save_close_without_write(); test_save_cleanup_spares_open_and_symlinks();
