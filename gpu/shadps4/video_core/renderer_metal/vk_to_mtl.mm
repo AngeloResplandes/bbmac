@@ -6,6 +6,8 @@
 
 #include "video_core/renderer_metal/vk_to_mtl.h"
 
+#include <vulkan/vulkan_format_traits.hpp>
+
 namespace Metal::VkToMtl {
 
 static_assert(SwizzleZero == MTLTextureSwizzleZero && SwizzleOne == MTLTextureSwizzleOne &&
@@ -189,6 +191,46 @@ u32 PixelFormat(vk::Format format) {
         return PF(Depth32Float_Stencil8);
     default:
         return PF(Invalid);
+    }
+}
+
+u32 SameSizePixelFormat(vk::Format format) {
+    if (const u32 exact = PixelFormat(format)) {
+        return exact;
+    }
+    if (format == vk::Format::eUndefined || vk::blockSize(format) == 0 ||
+        vk::compressionScheme(format)[0] != '\0' || vk::blockExtent(format)[0] != 1 ||
+        vk::blockExtent(format)[1] != 1) {
+        return 0; // compressed or multi-planar: no same-size twin
+    }
+    const u32 size = vk::blockSize(format);
+    const u32 components = vk::componentCount(format);
+    const bool packed = vk::packed(format) != 0;
+    switch (size) {
+    case 1:
+        return components <= 2 ? PF(R8Uint) : 0;
+    case 2:
+        if (!packed && components == 2) {
+            return PF(RG8Uint);
+        }
+        return components == 1 || packed ? PF(R16Uint) : 0;
+    case 4:
+        if (packed || components == 1) {
+            return PF(R32Uint);
+        }
+        if (components == 2) {
+            return PF(RG16Uint);
+        }
+        return components == 4 ? PF(RGBA8Uint) : 0;
+    case 8:
+        if (components == 2) {
+            return PF(RG32Uint);
+        }
+        return components == 4 ? PF(RGBA16Uint) : 0;
+    case 16:
+        return components == 4 ? PF(RGBA32Uint) : 0;
+    default:
+        return 0;
     }
 }
 

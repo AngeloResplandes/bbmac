@@ -42,17 +42,20 @@ u32 TexturePixelFormat(vk::Format format) {
     if (pixel_format != 0) {
         return pixel_format;
     }
+    // bbport (5a09b8f's rule): a format of the same texel size and component count when Metal
+    // has one, RGBA8Unorm otherwise. Logged once per format.
+    const u32 same_size = Metal::VkToMtl::SameSizePixelFormat(format);
     static std::mutex mutex;
     static std::vector<vk::Format> logged;
     std::scoped_lock lock{mutex};
     if (std::ranges::find(logged, format) == logged.end()) {
         logged.push_back(format);
-        LOG_ERROR(Render_Vulkan, "image format {} has no Metal texture format, using RGBA8Unorm",
-                  vk::to_string(format));
+        LOG_ERROR(Render_Vulkan, "image format {} has no Metal texture format, using {}",
+                  vk::to_string(format), same_size ? "a same-size integer format" : "RGBA8Unorm");
     }
     DEBUG_ASSERT_MSG(false, "image format without a Metal texture format");
     // The stand-in for formats Metal has no texture format for.
-    return Metal::VkToMtl::PixelFormat(vk::Format::eR8G8B8A8Unorm);
+    return same_size ? same_size : Metal::VkToMtl::PixelFormat(vk::Format::eR8G8B8A8Unorm);
 }
 
 Metal::TextureType TextureTypeOf(const ImageInfo& info, u32 samples) {

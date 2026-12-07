@@ -8,6 +8,7 @@
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
 
+#include <atomic>
 #include <magic_enum/magic_enum.hpp>
 
 #define INVALID_NUMBER_FORMAT_COMBO                                                                \
@@ -787,30 +788,39 @@ vk::Format TrySurfaceFormat(AmdGpu::DataFormat data_format, AmdGpu::NumberFormat
 }
 
 vk::Format SurfaceFormat(AmdGpu::DataFormat data_format, AmdGpu::NumberFormat num_format) {
-    vk::Format result = surface_format_table[GetSurfaceFormatTableIndex(data_format, num_format)];
-    bool found =
-        result != vk::Format::eUndefined || data_format == AmdGpu::DataFormat::FormatInvalid;
-#ifdef __APPLE__
-    // bbport: an impossible combination (e.g. 8_8_8_8 with Float numbers) comes from a garbage or
-    // unused descriptor; stopping helps no player. Same-size stand-in, logged once per kind.
-    if (!found) {
-        static std::atomic<u64> logged{0};
-        const u64 bit = u64{1} << ((static_cast<u32>(data_format) * 7 + static_cast<u32>(num_format)) % 64);
-        if (!(logged.fetch_or(bit) & bit)) {
-            LOG_ERROR(Render_Vulkan, "Unknown data_format={} and num_format={}: using a stand-in",
-                      static_cast<u32>(data_format), static_cast<u32>(num_format));
-        }
-        switch (AmdGpu::NumBitsPerBlock(data_format)) {
-        case 8: return vk::Format::eR8Unorm;
-        case 16: return vk::Format::eR8G8Unorm;
-        case 64: return vk::Format::eR16G16B16A16Unorm;
-        case 128: return vk::Format::eR32G32B32A32Uint;
-        default: return vk::Format::eR8G8B8A8Unorm;
+    const auto index = GetSurfaceFormatTableIndex(data_format, num_format);
+    vk::Format result = surface_format_table[index];
+    if (result != vk::Format::eUndefined || data_format == AmdGpu::DataFormat::FormatInvalid) {
+        return result;
+    }
+    // bbport: a combination the GPU has no format for (32_32_32_32 Snorm on a 4 GB RX 570, after a
+    // stall under VRAM pressure; 8_8_8_8 with Float numbers) is a stale or unused descriptor, not
+    // a real texture. Same-size formats keep the image's layout; stopping the game was the old
+    // answer. The same data format with another number format comes first, then a stand-in of
+    // the same size (the Mac's earlier rule). Logged once per combination.
+    static std::array<std::atomic_bool, std::tuple_size_v<decltype(surface_format_table)>>
+        logged{};
+    for (const auto fallback : {AmdGpu::NumberFormat::Uint, AmdGpu::NumberFormat::Unorm,
+                                AmdGpu::NumberFormat::Float}) {
+        result = surface_format_table[GetSurfaceFormatTableIndex(data_format, fallback)];
+        if (result != vk::Format::eUndefined) {
+            break;
         }
     }
-#endif
-    ASSERT_MSG(found, "Unknown data_format={} and num_format={}", static_cast<u32>(data_format),
-               static_cast<u32>(num_format));
+    if (result == vk::Format::eUndefined) {
+        switch (AmdGpu::NumBitsPerBlock(data_format)) {
+        case 8: result = vk::Format::eR8Unorm; break;
+        case 16: result = vk::Format::eR8G8Unorm; break;
+        case 64: result = vk::Format::eR16G16B16A16Unorm; break;
+        case 128: result = vk::Format::eR32G32B32A32Uint; break;
+        default: result = vk::Format::eR8G8B8A8Unorm; break;
+        }
+    }
+    if (!logged[index].exchange(true)) {
+        LOG_ERROR(Render_Vulkan, "Unknown data_format={} and num_format={}, using {}",
+                  static_cast<u32>(data_format), static_cast<u32>(num_format),
+                  vk::to_string(result));
+    }
     return result;
 }
 

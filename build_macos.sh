@@ -203,6 +203,11 @@ if [[ ${1:-} == --test ]]; then
         -Wall -Wextra -Werror tests/test_mtl_archive.mm -framework Metal -framework Foundation -o out/mtl-archive-test
     out/mtl-archive-test
     MTL_DEBUG_LAYER=1 out/mtl-archive-test
+    # Unknown formats: the Metal side of the same-size fallback (pure mapping, no device).
+    /usr/bin/clang++ -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c++20 -fobjc-arc -O2 -g \
+        -Wall -Wextra -Werror -Igpu/shim -Igpu/shadps4 -I"$ARM64_PREFIX/include" tests/test_vk_to_mtl_fallback.mm \
+        gpu/shadps4/video_core/renderer_metal/vk_to_mtl.mm -framework Metal -framework Foundation -o out/vk-to-mtl-fallback-test
+    out/vk-to-mtl-fallback-test
     # Metal-native M3: scene targets (scaled copies, depth resample, stencil export) through the
     # linked arm64 library; again writing stencil one bit at a time.
     if [[ -f out/gpu-arm64/libbbgpu.dylib ]]; then

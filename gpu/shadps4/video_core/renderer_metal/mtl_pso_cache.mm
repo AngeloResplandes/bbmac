@@ -604,7 +604,9 @@ const RenderPipeline* PsoCache::GetRenderPipeline(const Vulkan::GraphicsPipeline
                     if (format == vk::Format::eUndefined) {
                         continue; // written by the shader but not bound: Vulkan leaves it unused
                     }
-                    const u32 pixel_format = VkToMtl::PixelFormat(format);
+                    // bbport (5a09b8f's rule): a same-size format rather than an error; the
+                    // image behind it uses the same one (texture_cache/image.cpp, logged there).
+                    const u32 pixel_format = VkToMtl::SameSizePixelFormat(format);
                     if (!pixel_format) {
                         error = fmt::format("color attachment {} format {} has no Metal pixel "
                                             "format",

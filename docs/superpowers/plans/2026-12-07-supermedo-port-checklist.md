@@ -221,3 +221,24 @@ de dados de teste (`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application
       esse número): `echo 72057594037927936 > out/toggles`. Para voltar ao padrão, `echo 0 > out/toggles`.
 - [ ] (c) Benchmark A/B contra a linha de base (o item "Benchmark A/B" acima; mantenha-o): rode também com o
       bit 56 ligado e anote a diferença.
+
+## Task 3.2
+
+Portados: `2c4ddeb` (draw com tabela de vertex buffer nula), `76f5b5f` (IRQ de flip antes do label) e `5a09b8f`
+(formato desconhecido, com o equivalente em `vk_to_mtl.mm`). O `9566a1d` (offsets de buffer do binding 40 em
+diante) não se aplica a este Mac: aqui `NUM_BUFFERS` é 40, não 56, então o SPIR-V não mudou e o cache de
+shaders não foi invalidado (versão de metadados continua 11). Por isso não há reconstrução de shaders no
+primeiro início depois desta atualização.
+
+- [ ] Jogue 10 minutos em Yharnam central e na cena depois de Rom (cutscene que travava no PC): nenhuma linha
+      `Crash:` ou `STOP:` no `game.log`. Se aparecer `GPU: draw skipped: its vertex buffer table pointer is
+      null` (no máximo 5 vezes por sessão), anote a cena e se algum objeto sumiu naquele quadro.
+- [ ] Sem polígonos esticados nem membros gigantes em personagens e inimigos (a área do relatório do PC é a
+      Clínica da Iosefka, e personagens em geral). Neste Mac não se espera o defeito (limite de 40 buffers);
+      se aparecer, anote a cena e o hash do shader, porque o `9566a1d` então precisaria de um porte maior.
+- [ ] Flips: nenhuma linha `Crash:`/`STOP:` com "Out of order flip IRQ" nem "EOP flip submission failed". A
+      linha `VideoOut: flip IRQ for buffer N before its label (...); flipping anyway` pode aparecer (no máximo 5
+      vezes por sessão, depois de esperar até 20 ms pelo label); se aparecer em toda cena, anote.
+- [ ] Linha `Unknown data_format=... and num_format=..., using ...` ou `image format ... has no Metal texture
+      format, using ...` no log: cada uma sai uma vez por formato. Anote qual formato e a cena; o jogo não
+      deve parar.
