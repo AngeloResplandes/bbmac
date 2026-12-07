@@ -635,7 +635,7 @@ static ABI int32_t direct_memory_type(uint64_t phys, int *type, void **start, vo
     read_unlock();
     return ACCESS;
 }
-#define BATCH_CHUNK 64
+#define BATCH_CHUNK 32 /* half the pending[64] hook queue: an unmap can queue one hook per VMA */
 static ABI int32_t batch_map2(BatchEntry *entries, int count, int *processed, int flags) {
     if (!entries || count<0) return INVALID;
     BatchEntry chunk[BATCH_CHUNK];
@@ -659,8 +659,9 @@ static ABI int32_t batch_map2(BatchEntry *entries, int count, int *processed, in
         }
         write_unlock();
         flush_hooks();
-        /* Only placed entries (ops 0 and 3) get start written back, as before: unlike the PC, which
-         * writes every completed entry, this can't fault on a page an earlier op unmapped or protected. */
+        /* Only placed entries (ops 0 and 3) get start written back, as before; the PC writes every
+         * completed entry. Entries of ops 1/2/4 are never written, so unmapping or protecting the page
+         * that holds them is safe. */
         for (int k=0; k<i; ++k)
             if (chunk[k].operation==0 || chunk[k].operation==3) entries[done+k].start=chunk[k].start;
         done+=i;
