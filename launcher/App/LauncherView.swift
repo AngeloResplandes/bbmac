@@ -112,12 +112,23 @@ struct LauncherView: View {
                 }
             }
         }
+        .background {
+            Color.clear.sheet(isPresented: $model.showingRecommendation) {
+                if let profile = model.recommendation {
+                    RecommendationView(model: model, hardware: model.hardware, profile: profile,
+                                       newMac: model.recommendationForNewMac)
+                }
+            }
+        }
     }
 
     private var general: some View {
         HStack(alignment: .top, spacing: 0) {
             Form {
                 Section("Display") {
+                    Button("Recommended Settings…") { model.showRecommendation() }
+                        .disabled(model.running)
+                        .help("Picks the resolution, upscaler and frame rate cap for this Mac (\(model.hardware.description)).")
                     Toggle("Ultrawide or 16:10", isOn: $model.settings.ultrawide)
                     if model.settings.ultrawide {
                         Picker("Resolution", selection: $model.settings.wideOutput) {
