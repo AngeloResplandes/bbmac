@@ -39,7 +39,7 @@ int main() {
     unsetenv("BB_RENDER_RES");
     FILE* f = std::fopen(path, "w");
     assert(f);
-    std::fprintf(f, "# a comment\nupscaler=fsr3\nfps_cap=40\nfullscreen=1\nrenderer=metal\npreset=2\n");
+    std::fprintf(f, "# a comment\nupscaler=fsr3\nfps_cap=40\nfullscreen=1\nrenderer=metal\npreset=2\nsteady_cloth=0\n");
     std::fclose(f);
     Load();
     assert(Get().upscaler == UpscalerFsr3 && Get().preset == 2);
@@ -49,13 +49,14 @@ int main() {
     Save();
     std::string text = Read(path);
     assert(Count(text, "fps_cap=40") == 1 && Count(text, "fullscreen=1") == 1);
+    assert(Count(text, "steady_cloth=0") == 1); // the launcher's patch switch survives the rewrite
     assert(Count(text, "renderer=") == 0); // the removed renderer setting is dropped
     assert(Count(text, "preset=3") == 1 && Count(text, "preset=2") == 0);
     assert(Count(text, "upscaler=fsr3") == 1 && Count(text, "# a comment") == 0);
     Save(); // again: still once each
     text = Read(path);
     assert(Count(text, "fps_cap=40") == 1 && Count(text, "fullscreen=1") == 1);
-    assert(Count(text, "preset=3") == 1);
+    assert(Count(text, "preset=3") == 1 && Count(text, "steady_cloth=0") == 1);
     assert(Count(text, "metalfx_white_scene_fix=1") == 1);
     Load();
     assert(Get().metalfx_white_scene_fix && Get().startup_metalfx_white_scene_fix);

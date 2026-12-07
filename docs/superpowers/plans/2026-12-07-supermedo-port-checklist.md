@@ -94,3 +94,13 @@ Guarda de crash "Crash guards" (`BB_CRASH_GUARDS=0` desliga). Ela só age quando
 dados dele; numa sessão normal não há nada para ver, então não existe passo no jogo.
 
 - [ ] Em qualquer lançamento, a linha `Patches:` do log lista `Crash guards`, sem linha `skipped` nem de conflito.
+
+## Task 1.6
+
+Chave `steady_cloth` no launcher e no overlay do jogo. Use o diretório de dados de teste
+(`BB_DATA_DIR=$PWD/out/macdata`), nunca `~/Library/Application Support/Bloodborne`.
+
+- [ ] Abrir o launcher: a chave `Steady cloth (as on PS4)` aparece em Advanced → Performance, ligada por padrão.
+- [ ] Desligar a chave e iniciar o jogo: a linha `Patches:` do log não lista `Steady cloth`, mas continua
+      listando `Steady cloth time`. O `bbport.ini` tem `steady_cloth=0`.
+- [ ] Abrir o overlay do jogo (⌘,), mudar qualquer opção e fechar: `steady_cloth=0` continua no `bbport.ini`.

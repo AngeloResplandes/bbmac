@@ -157,6 +157,8 @@ struct GameSettings: Equatable {
     /// bbport.ini texture_compression, read by run.sh at start (scripts/launch_settings.sh:
     /// 0 = BB_LAZY_TEXTURE_USAGE=0).
     var textureCompression = true
+    /// bbport.ini steady_cloth, read by scripts/patches.py ("Steady cloth" patch; 0 = off, as BB_STEADY_CLOTH=0).
+    var steadyCloth = true
     /// bbport.ini cheats= (the Mods & Cheats window; scripts/patches.py applies them at launch).
     /// Names the launcher does not list stay as read.
     var cheats: [String] = []
@@ -208,6 +210,7 @@ struct GameSettings: Equatable {
         if let v = ini["live_resolution"], let l = LiveResolution(rawValue: v) { liveResolution = l }
         metalfxWhiteSceneFix = ini["metalfx_white_scene_fix"] == "1"
         if let v = flag("texture_compression") { textureCompression = v }
+        if let v = flag("steady_cloth") { steadyCloth = v }
         cheats = Cheats.parse(ini["cheats"])
     }
 
@@ -249,6 +252,7 @@ struct GameSettings: Equatable {
         ini["live_resolution"] = ultrawide ? "0" : liveResolution.rawValue
         ini["metalfx_white_scene_fix"] = metalfxWhiteSceneFix ? "1" : "0"
         ini["texture_compression"] = textureCompression ? "1" : "0"
+        ini["steady_cloth"] = steadyCloth ? "1" : "0"
         ini["cheats"] = Cheats.format(cheats)
     }
 

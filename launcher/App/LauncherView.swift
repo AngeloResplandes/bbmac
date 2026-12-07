@@ -270,6 +270,9 @@ struct LauncherView: View {
                     Toggle("Texture compression", isOn: $model.settings.textureCompression)
                     Text("Lets the GPU compress the game's textures and render targets without any loss of quality. They take less memory bandwidth, which is the main limit on base and Pro chips: up to 40% more FPS there, less on Max and Ultra chips. Turn it off if you see wrong colours or broken textures. Applies at the next start.")
                         .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Steady cloth (as on PS4)", isOn: $model.settings.steadyCloth)
+                    Text("Capes and hair move as they do at 30 FPS at any frame rate, without kicks on frame spikes. Applies at the next start.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Startup and debugging") {
                     Toggle("Skip intro videos", isOn: effectBinding("skip_intro"))

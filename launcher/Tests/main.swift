@@ -90,6 +90,7 @@ do {
     check(defaults.effects["effect_dof"] == true && defaults.effects["effect_ssr"] == false && defaults.effects["skip_intro"] == false, "default effects")
     check(defaults.sharpen && defaults.sharpness == 0.3 && !defaults.showFPS && !defaults.metalHUD && defaults.shaderCompile == .balanced, "default extras")
     check(defaults.textureCompression && !GameSettings(ini: IniFile(text: "texture_compression=0\n")).textureCompression, "texture compression: default on, read")
+    check(defaults.steadyCloth && !GameSettings(ini: IniFile(text: "steady_cloth=0\n")).steadyCloth, "steady cloth: default on, read")
 
     let read = GameSettings(ini: IniFile(text: "upscaler=metalfx\npreset=2\noutput_res=2560x1440\nfps_cap=40\nfullscreen=1\neffect_dof=0\nshow_fps=1\nmetal_hud=1\nrenderer=metal\nshader_compile=skip\nsharpness=0.75\n"))
     check(read.upscaler == .metalfx && read.preset == 2 && read.output == PixelSize(2560, 1440), "read display")
@@ -137,6 +138,12 @@ do {
     check(file["reactive_scale"] == "1.00" && file["reactive_threshold"] == "0.20" && file["reactive_max"] == "0.90" && file["object_motion"] == "0", "apply reactive keys")
     check(file["metal_hud"] == "1", "apply writes the Metal HUD key")
     check(file["texture_compression"] == "1", "apply writes the texture compression key")
+    check(file["steady_cloth"] == "1", "apply writes the steady cloth key")
+    var clothOff = GameSettings()
+    clothOff.steadyCloth = false
+    var clothFile = IniFile(text: "")
+    clothOff.apply(to: &clothFile)
+    check(clothFile["steady_cloth"] == "0", "steady_cloth=0 is written")
     check(file["game_timing"] == "fixed", "apply writes the game timing key")
     check(file["display"] == nil, "main display: no display key")
     let uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
