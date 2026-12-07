@@ -14,6 +14,8 @@ void runtime_restart(void) { abort(); }
 #include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <errno.h>
+#include <dirent.h>
 
 #ifdef __APPLE__
 /* macOS has no pthread barriers: a minimal one (generation counter) for these tests. */
@@ -392,42 +394,138 @@ static void low_allocator(void) {
 }
 
 /* Saves: a file opened for writing is a temporary copy until close, which replaces it in one rename. */
+extern int runtime_file_test_fail_errno; /* BB_TEST_HOOKS build of runtime_file.c */
+#define FBSD_WRCT 0x0601 /* O_WRONLY|O_CREAT|O_TRUNC, FreeBSD */
+static void put(const char *path, const char *text) { FILE *f = fopen(path, "wb"); assert(f); fputs(text, f); fclose(f); }
+static void slurp(const char *path, char *out, size_t size) {
+    memset(out, 0, size);
+    FILE *f = fopen(path, "rb"); assert(f); fread(out, 1, size - 1, f); fclose(f);
+}
+static void make_dir(char *dir) { assert(mkdtemp(dir)); }
 static void test_save_commit_on_close(void) {
     char dir[] = "/tmp/bb-save-XXXXXX";
-    assert(mkdtemp(dir));
+    make_dir(dir);
     char file[256]; snprintf(file, sizeof(file), "%s/userdata0010", dir);
-    FILE *f = fopen(file, "wb"); fputs("old", f); fclose(f);
+    put(file, "old");
     assert(runtime_file_mount("/savedata0", dir) == 0);
-    int64_t fd = runtime_file_open("/savedata0/userdata0010", 0x0601 /* O_WRONLY|O_CREAT|O_TRUNC, FreeBSD */, 0644);
+    int64_t fd = runtime_file_open("/savedata0/userdata0010", FBSD_WRCT, 0644);
     assert(fd >= 0);
     assert(runtime_file_write((int)fd, "new", 3) == 3);
-    char seen[8] = {0};
-    f = fopen(file, "rb"); fread(seen, 1, sizeof(seen) - 1, f); fclose(f);
+    char seen[8];
+    slurp(file, seen, sizeof(seen));
     assert(!strcmp(seen, "old"));          /* still the old save while it is being written */
+    char st[120]; int64_t size;
+    assert(runtime_file_stat("/savedata0/userdata0010", st) == 0);
+    memcpy(&size, st + 72, sizeof(size)); /* FreeBSD stat: st_size */
+    assert(size == 3);                  /* by path, the open file is its copy */
     assert(runtime_file_close((int)fd) == 0);
-    memset(seen, 0, sizeof(seen));
-    f = fopen(file, "rb"); fread(seen, 1, sizeof(seen) - 1, f); fclose(f);
+    slurp(file, seen, sizeof(seen));
     assert(!strcmp(seen, "new"));          /* replaced in one rename on close */
     runtime_file_unmount("/savedata0");
-    unlink(file); rmdir(dir);
+    unlink(file); assert(rmdir(dir) == 0); /* no .bbtmp left */
 }
 
-/* Copies left by a crash (<file>.<n>.bbtmp) are removed when the save directory is mounted. */
+/* Copies left by a crash (<file>.<pid>.<n>.bbtmp) are removed when the save directory is mounted. */
 static void test_save_stale_temp_removed_on_mount(void) {
     char dir[] = "/tmp/bb-save-XXXXXX";
-    assert(mkdtemp(dir));
+    make_dir(dir);
     char file[256], stale[256], other[256];
     snprintf(file, sizeof(file), "%s/userdata0010", dir);
-    snprintf(stale, sizeof(stale), "%s/userdata0010.7.bbtmp", dir);
+    snprintf(stale, sizeof(stale), "%s/userdata0010.4242.7.bbtmp", dir);
     snprintf(other, sizeof(other), "%s/userdata0011", dir);
-    FILE *f = fopen(file, "wb"); fputs("old", f); fclose(f);
-    f = fopen(stale, "wb"); fputs("half", f); fclose(f);
-    f = fopen(other, "wb"); fputs("keep", f); fclose(f);
+    put(file, "old"); put(stale, "half"); put(other, "keep");
     assert(runtime_file_mount("/savedata0", dir) == 0);
     assert(access(stale, F_OK) != 0);      /* interrupted save removed */
     assert(access(file, F_OK) == 0 && access(other, F_OK) == 0); /* real saves untouched */
     runtime_file_unmount("/savedata0");
-    unlink(file); unlink(other); rmdir(dir);
+    unlink(file); unlink(other); assert(rmdir(dir) == 0);
+}
+
+/* An unmapped path is refused: nothing is opened or created. */
+static void test_save_open_unmapped(void) {
+    assert(runtime_file_open("/savedata9/x", FBSD_WRCT, 0644) < 0);
+}
+
+/* A failed write must not replace the save: the old one is kept, the copy removed, close fails. */
+static void test_save_failed_write_keeps_old(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX";
+    make_dir(dir);
+    char file[256]; snprintf(file, sizeof(file), "%s/userdata0010", dir);
+    put(file, "old");
+    assert(runtime_file_mount("/savedata0", dir) == 0);
+    int64_t fd = runtime_file_open("/savedata0/userdata0010", FBSD_WRCT, 0644);
+    assert(fd >= 0);
+    assert(runtime_file_write((int)fd, "ne", 2) == 2);
+    runtime_file_test_fail_errno = ENOSPC;
+    assert(runtime_file_write((int)fd, "w", 1) < 0);
+    runtime_file_test_fail_errno = 0;
+    assert(runtime_file_close((int)fd) < 0);
+    char seen[8];
+    slurp(file, seen, sizeof(seen));
+    assert(!strcmp(seen, "old"));
+    runtime_file_unmount("/savedata0");
+    unlink(file); assert(rmdir(dir) == 0);
+}
+
+/* Opened for writing and closed without a write: the save is untouched and no copy is left. */
+static void test_save_close_without_write(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX";
+    make_dir(dir);
+    char file[256]; snprintf(file, sizeof(file), "%s/userdata0010", dir);
+    put(file, "old");
+    assert(runtime_file_mount("/savedata0", dir) == 0);
+    int64_t fd = runtime_file_open("/savedata0/userdata0010", FBSD_WRCT, 0644);
+    assert(fd >= 0);
+    assert(runtime_file_close((int)fd) == 0);
+    char seen[8];
+    slurp(file, seen, sizeof(seen));
+    assert(!strcmp(seen, "old"));
+    runtime_file_unmount("/savedata0");
+    unlink(file); assert(rmdir(dir) == 0);
+}
+
+/* Mounting cleans stale copies but spares the copy of a file that is open, and never follows a symlink. */
+static void test_save_cleanup_spares_open_and_symlinks(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX", outside[] = "/tmp/bb-outside-XXXXXX";
+    make_dir(dir); make_dir(outside);
+    char file[256], link[256], victim[256];
+    snprintf(file, sizeof(file), "%s/userdata0010", dir);
+    snprintf(link, sizeof(link), "%s/link", dir);
+    snprintf(victim, sizeof(victim), "%s/x.1.bbtmp", outside);
+    put(file, "old"); put(victim, "not ours");
+    assert(symlink(outside, link) == 0);
+    assert(runtime_file_mount("/savedata0", dir) == 0);
+    int64_t fd = runtime_file_open("/savedata0/userdata0010", FBSD_WRCT, 0644);
+    assert(fd >= 0);
+    assert(runtime_file_write((int)fd, "new", 3) == 3);
+    runtime_file_unmount("/savedata0");
+    assert(runtime_file_mount("/savedata0", dir) == 0); /* cleanup runs while the file is open */
+    assert(access(victim, F_OK) == 0);                  /* outside the tree: untouched */
+    assert(runtime_file_write((int)fd, "!", 1) == 1);   /* its copy survived */
+    assert(runtime_file_close((int)fd) == 0);
+    char seen[8];
+    slurp(file, seen, sizeof(seen));
+    assert(!strcmp(seen, "new!"));
+    runtime_file_unmount("/savedata0");
+    unlink(file); unlink(link); unlink(victim);
+    assert(rmdir(dir) == 0); assert(rmdir(outside) == 0);
+}
+
+/* Only /savedataN is copied: other writable mounts write in place. */
+static void test_nonsave_write_has_no_temp(void) {
+    char dir[] = "/tmp/bb-save-XXXXXX";
+    make_dir(dir);
+    assert(runtime_file_mount("/temp0", dir) == 0);
+    int64_t fd = runtime_file_open("/temp0/x", FBSD_WRCT, 0644);
+    assert(fd >= 0);
+    assert(runtime_file_write((int)fd, "abc", 3) == 3);
+    DIR *d = opendir(dir);
+    for (struct dirent *e; (e = readdir(d));) assert(!strstr(e->d_name, ".bbtmp"));
+    closedir(d);
+    assert(runtime_file_close((int)fd) == 0);
+    runtime_file_unmount("/temp0");
+    char file[256]; snprintf(file, sizeof(file), "%s/x", dir);
+    unlink(file); assert(rmdir(dir) == 0);
 }
 
 int main(int argc,char **argv) {
@@ -457,7 +555,9 @@ int main(int argc,char **argv) {
     if (argc>1 && !strcmp(argv[1],"--rwlock-timeouts")) { rw_timeouts(); return 0; }
     libc_support(); posix_mutexes(); wall_time(); exit_handlers(); guards(); mutexes(); direct_memory(); memory_primitives();
     low_allocator(); rw_lifecycle(); rw_concurrency(); rw_timeouts(); save_dir();
-    test_save_commit_on_close(); test_save_stale_temp_removed_on_mount();
+    test_save_commit_on_close(); test_save_stale_temp_removed_on_mount(); test_save_open_unmapped();
+    test_save_failed_write_keeps_old(); test_save_close_without_write(); test_save_cleanup_spares_open_and_symlinks();
+    test_nonsave_write_has_no_temp();
     puts("PASS: callback lifecycle, guard ABI, mutex errors, shared direct memory, memory primitives, low allocator, resolver scope, save folder");
     return 0;
 }

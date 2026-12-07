@@ -37,7 +37,7 @@ typedef struct { char *names; size_t count, *offsets; unsigned char *types; } Li
 /* commit: a save file opened for writing is written to a temporary copy (temp), which replaces
  * the file (commit) in one rename when closed: a crash or a kill mid-save leaves the old file
  * (from bbport 0.5, deadinside28#64). */
-typedef struct { int used, host, dirty; Listing *dir; size_t position; char path[512]; char *commit, *temp; } File;
+typedef struct { int used, host, dirty, failed; Listing *dir; size_t position; char path[512]; char *commit, *temp; } File;
 typedef struct { char guest[64]; char host[512]; } Mount;
 static File files[MAX_FILES];
 static Mount mounts[MAX_MOUNTS];
@@ -64,8 +64,8 @@ static void remove_stale_temps(const char *dir,int depth) {
             for (int i=3;i<MAX_FILES;++i) if (files[i].used && files[i].temp && !strcmp(files[i].temp,path)) open_now=1;
             if (!open_now && !unlink(path)) printf("Runtime: removed %s (a save interrupted earlier; the file it would have replaced is intact)\n",path);
         } else if (depth<4) {
-            struct stat st;
-            if (!stat(path,&st) && S_ISDIR(st.st_mode)) remove_stale_temps(path,depth+1);
+            struct stat st; /* lstat: never descend through a symlink out of the save tree */
+            if (!lstat(path,&st) && S_ISDIR(st.st_mode)) remove_stale_temps(path,depth+1);
         }
     }
     closedir(d);
@@ -239,8 +239,12 @@ static int open_for_commit(const char *path,const char *source,int flags,int mod
     size_t n=strlen(path)+32;
     char *t=malloc(n), *c=strdup(path);
     if (!t || !c) { free(t); free(c); return -ENOMEM; }
-    snprintf(t,n,"%s.%u.bbtmp",path,__atomic_add_fetch(&temp_serial,1,__ATOMIC_RELAXED));
-    int out=open(t,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC,exists ? (int)(s.st_mode&07777) : file_mode);
+    int out=-1;
+    for (int attempt=0;attempt<8;++attempt) { /* pid: two game processes may share the folder */
+        snprintf(t,n,"%s.%d.%u.bbtmp",path,(int)getpid(),__atomic_add_fetch(&temp_serial,1,__ATOMIC_RELAXED));
+        out=open(t,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,exists ? (int)(s.st_mode&07777) : file_mode);
+        if (out>=0 || errno!=EEXIST) break;
+    }
     int e=out<0 ? errno : 0;
     if (!e && exists && !(hf&O_TRUNC)) {
         int in=open(source,O_RDONLY|O_CLOEXEC);
@@ -257,9 +261,25 @@ static int open_for_commit(const char *path,const char *source,int flags,int mod
     *commit=c; *temp=t;
     return host;
 }
+/* Plain fsync does not flush the drive's cache on macOS; F_FULLFSYNC does. */
+static int full_sync(int fd) {
+#ifdef F_FULLFSYNC
+    if (fcntl(fd,F_FULLFSYNC)!=-1) return 0;
+#endif
+    return fsync(fd);
+}
+#ifdef BB_TEST_HOOKS
+/* Compiled only into tests/test_runtime.c: makes write, pwrite and ftruncate fail with this errno. */
+int runtime_file_test_fail_errno;
+#endif
 static int commit_file(const File *f) {
+    if (f->failed) { /* a write to the copy failed: it is partial, never let it replace the save */
+        close(f->host); unlink(f->temp);
+        fprintf(stderr,"Runtime: save file %s not replaced (an earlier write failed: %s); the old one is kept\n",f->path,strerror(f->failed));
+        return -f->failed;
+    }
     if (!f->dirty) { close(f->host); unlink(f->temp); return 0; } /* opened for writing, not written */
-    int e=fsync(f->host) ? errno : 0;
+    int e=full_sync(f->host) ? errno : 0;
     close(f->host);
     if (!e && rename(f->temp,f->commit)) e=errno;
     if (e) {
@@ -273,7 +293,7 @@ static int commit_file(const File *f) {
     if (slash) {
         *slash=0;
         int d=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-        if (d>=0) { fsync(d); close(d); }
+        if (d>=0) { full_sync(d); close(d); }
     }
     return 0;
 }
@@ -283,6 +303,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
     if (!runtime_bench_map_opened && strstr(guest,"/map/m")) runtime_bench_map_opened=1;
     char path[1024];
     int e=translate(guest,path,sizeof(path));
+    if (e) return -e;
     int host=-1;
     Listing *dir=NULL;
     struct stat s;
@@ -293,7 +314,7 @@ static int64_t do_open(const char *guest,int flags,int mode) {
             snprintf(current,sizeof(current),"%s",path);
             current_copy(current,sizeof(current),0);
             host=open_for_commit(path,current,flags,mode,&commit,&temp);
-            if (host<0) errno=-host;
+            if (host<0) { errno=-host; host=-1; }
         } else {
             if (save_path(guest)) current_copy(path,sizeof(path),0);
             host=open(path,host_flags(flags),mode ? mode : 0644);
@@ -358,6 +379,16 @@ static int host_fd(int fd) {
     if (fd>=0 && fd<3) return fd;
     File *f=get(fd);
     return f ? f->host : -1;
+}
+#ifdef BB_TEST_HOOKS
+#define TEST_FAIL(r) do { if (runtime_file_test_fail_errno) { errno=runtime_file_test_fail_errno; r=-1; } } while (0)
+#else
+#define TEST_FAIL(r) ((void)0)
+#endif
+/* A failed write to a save's copy: close must not commit it. */
+static void note_write_result(int fd,int failed) {
+    File *f=get(fd);
+    if (f && f->temp && failed && !f->failed) f->failed=errno ? errno : EIO;
 }
 static int host_fd_written(int fd) {
     if (fd>=0 && fd<3) return fd;
@@ -456,7 +487,8 @@ static int64_t do_write(int fd,const void *buffer,uint64_t size) {
     int h=host_fd_written(fd);
     if (h<0) return -EBADF;
     ssize_t n=write(h,buffer,size);
-    if (n<0) return -errno;
+    TEST_FAIL(n);
+    if (n<0) { int e=errno; note_write_result(fd,1); return -e; }
     __atomic_add_fetch(&writes,1,__ATOMIC_RELAXED);
     return n;
 }
@@ -464,7 +496,9 @@ static int64_t do_pwrite(int fd,const void *buffer,uint64_t size,int64_t offset)
     int h=host_fd_written(fd);
     if (h<0) return -EBADF;
     ssize_t n=pwrite(h,buffer,size,offset);
-    return n<0 ? -errno : n;
+    TEST_FAIL(n);
+    if (n<0) { int e=errno; note_write_result(fd,1); return -e; }
+    return n;
 }
 static int64_t do_lseek(int fd,int64_t offset,int whence) {
     File *f=get(fd);
@@ -544,7 +578,10 @@ static int64_t do_rename(const char *from,const char *to) {
 static int64_t do_ftruncate(int fd,int64_t length) {
     int h=host_fd_written(fd);
     if (h<0) return -EBADF;
-    return ftruncate(h,length) ? -errno : 0;
+    int r=ftruncate(h,length);
+    TEST_FAIL(r);
+    if (r) { int e=errno; note_write_result(fd,1); return -e; }
+    return 0;
 }
 static int64_t do_truncate(const char *guest,int64_t length) {
     if (game_path(guest)) return -EROFS;
