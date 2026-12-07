@@ -996,52 +996,71 @@ git commit -m "docs: recommended settings design, backlog and checklist"
 
 ---
 
-### Task 7: calibração no M5 do usuário (precisa do usuário no Mac)
+### Task 7: calibração (precisa do usuário no Mac)
+
+**Por que mudou (revisão final, 2026-12-07):** a constante 2,1 foi ancorada numa medição antiga do M4 Max: 1080p nativo a ~62 FPS em 2026-10-13. Os builds atuais rodam o mesmo trecho parado, sem limite, a ~124 FPS. O limite agora é a CPU do jogo, com a GPU em ~6,8 ms por frame (FINDINGS, "Standing uncapped at 1080p"). Por isso a estimativa sai cerca de 2x baixa para Pro, Max e Ultra. Corrigir isso só mexendo no fator do M5 esconderia o erro dentro de um único chip. Além disso, ainda não sabemos se o custo cresce só com os pixels: o M4 Max foi de 6,1 ms a 1080p para 7,39 ms a 1440p, o que sugere uma parte fixa grande. A calibração precisa responder às duas perguntas.
 
 **Files:**
-- Modify: `docs/FINDINGS.md` (nova seção no fim)
-- Modify (só se a medição pedir): `launcher/Model/Recommendation.swift` (`generationFactors[5]`), `launcher/Tests/main.swift` (as linhas do M5 e do M7)
+- Modify: `docs/FINDINGS.md` (nova seção no fim, "Recommended settings calibration")
+- Modify (só se as medições pedirem): `launcher/Model/Recommendation.swift` (`megapixelFPSPerCore`, `generationFactors`, e talvez o modelo de custo), `launcher/Tests/main.swift` (a tabela da Task 2), `docs/DESIGN_RECOMMENDED_SETTINGS.md`, este plano (a tabela da Task 2 e o resultado esperado da Task 5, Step 5)
 
 **Interfaces:**
 - Consumes: `Recommendation.estimatedCapacity`, `Recommendation.measuredCapacity(throughputFPS:)`, `BenchmarkSummary.throughputFPS`.
-- Produces: o fator do M5 calibrado e a entrada no FINDINGS.
+- Produces: constantes calibradas e a entrada no FINDINGS.
 
-- [ ] **Step 1: Meça**
+- [ ] **Step 1: Meça o M5 sem limite de FPS, em duas resoluções**
 
-Opção A, se o botão "Benchmark…" estiver habilitado (os assets existem em `out/benchmark/`): peça ao usuário para rodá-lo, com a fonte ligada e sem outros apps pesados. Ao final, leia o resultado:
+As duas passadas usam um jogo de teste (`BB_DATA_DIR=$PWD/out/macdata`): janela, upscaler Off, `show_fps=1`, 30 s parado no ponto de respawn da cidade. A primeira é em 1920×1080, a segunda em 1280×720.
+
+O painel do Air é de 60 Hz, então `fps_cap=120` **não** tira o limite. Use as mesmas variáveis do benchmark (`launcher/Model/Benchmark.swift`): `BB_FPS_LIMIT=0 BB_VBLANK_HZ=480 BB_PRESENT_MODE=Immediate`. Com `BB_FRAME_STATS=1`, anote o FPS médio e o tempo de GPU por frame de cada passada.
+
+Se o botão "Benchmark…" funcionar neste build, rode-o também. A passada throughput dele já é 1080p nativo sem limite. Leia o resultado assim:
 
 ```bash
 run=$(ls -d ~/Library/Logs/Bloodborne/Benchmarks/*/ | sort | tail -1)
-python3 -c "import json,sys; s=json.load(open(sys.argv[1]+'summary.json')); print(s['system']['chip'], s['system']['gpuCores'], s['system']['memoryGB']); [print(p['pass'], p['ok'], p['frames']['averageFPS'] if p.get('frames') else None) for p in s['passes']]" "$run"
+python3 -c "import json,sys; s=json.load(open(sys.argv[1]+'summary.json')); print(s['system']['chip'], s['system']['gpuCores'], s['system']['memoryGB']); [print(p['pass'], p['ok'], p['frames']['averageFPS'] if p.get('frames') else None, p['frames']['gpuMsPerFrame'] if p.get('frames') else None) for p in s['passes']]" "$run"
 ```
 
-Opção B, sem os assets do benchmark: num jogo de teste (`BB_DATA_DIR=$PWD/out/macdata`), em 1920×1080, upscaler Off, `fps_cap=120`, `show_fps=1`, janela, parado no ponto de respawn da cidade por 30 s. Anote o FPS médio que o overlay mostra. Esse número substitui o throughput da Opção A.
+- [ ] **Step 2: Decida o modelo de custo**
 
-- [ ] **Step 2: Calcule e compare**
+Dois pontos de GPU, (2,07 MP, t1080) e (0,92 MP, t720), dão `t = a + b·MP`. Se `a` passar de 30% de t1080, o modelo "só pixels" promete demais para renders pequenos.
 
-capacidade medida = FPS × 2,0736. A estimativa atual do M5 com 8 núcleos é 30,24. Se a diferença passar de 25%, o novo fator é `capacidade medida ÷ (8 × 2,1)`. Arredonde para duas casas e troque `5: 1.8` em `generationFactors`. Depois recalcule as linhas "M5 MacBook Air" e "a newer chip" do teste da Task 2 com a fórmula do cabeçalho da Task 2, atualize a tabela da Task 2 neste plano e o resultado esperado do Step 5 da Task 5.
+Nesse caso, troque o orçamento por `maxPixels = (1000/cap × 0.85 − a) / b`, com `a` e `b` por núcleo-equivalente. Isso implica um novo teste e novas linhas na tabela, e mudar a fórmula exige perguntar ao usuário antes.
+
+Se `a` ficar baixo, mantenha o modelo atual.
+
+- [ ] **Step 3: Reancore a constante e confira o fator do M5**
+
+1. Reancore `megapixelFPSPerCore` com o M4 Max atual. Use o tempo de GPU, não o FPS, porque a 1080p o limite é a CPU: `1000 / gpuMs × 2,0736 ÷ (40 × 1,5)`. Com os ~6,8 ms do FINDINGS dá cerca de 5,1. Se o dono do repo rodar o benchmark de novo no M4 Max, use o número novo.
+2. Com a constante nova, a estimativa do M5 é `8 × 1,8 × constante`. Compare-a com a capacidade medida no Step 1 (`1000 / gpuMs1080 × 2,0736`). Só se a diferença passar de 25%, ajuste `generationFactors[5]` para `medido ÷ (8 × constante)`.
+3. Recalcule a tabela da Task 2 com a fórmula do cabeçalho da Task 2 e atualize o teste, esta tabela e o resultado esperado da Task 5, Step 5.
 
 Run: `bash scripts/macos/build_launcher.sh --test`
 Expected: `PASS: launcher model (...)`.
 
-- [ ] **Step 3: Registre no FINDINGS**
+- [ ] **Step 4: Confira em jogo**
+
+Jogue 10 minutos em Yharnam Central com o perfil recomendado do M5, com o limite de FPS ligado e `BB_FRAME_STATS=1`. Anote o FPS mínimo e o médio. Se não segurar 60, reduza `safety` ou revise o Step 2.
+
+- [ ] **Step 5: Registre no FINDINGS**
 
 No fim de `docs/FINDINGS.md`, troque os colchetes pelos números medidos:
 
 ```markdown
 ## 2026-12-XX: recommended settings calibration, Apple M5 (8-core GPU, 16 GB, macOS 27.2)
 
-Method: [benchmark throughput pass | overlay FPS at the city respawn spot, 1080p native, 120 cap, 30 s].
-Measured [N] FPS → capacity [N × 2.0736] MP·FPS; estimate was 30.24 (8 × 1.8 × 2.1).
-Generation factor for M5: [kept 1.8 | changed to X]. Recommended profile now: [summary line].
-Ten minutes of play with it in Central Yharnam: [min/avg FPS].
+Method: city respawn spot, 30 s, uncapped (BB_FPS_LIMIT=0 BB_VBLANK_HZ=480 BB_PRESENT_MODE=Immediate), window.
+1920x1080 native: [N] FPS, GPU [N] ms. 1280x720 native: [N] FPS, GPU [N] ms. Fixed part a = [N] ms ([N]% of 1080p).
+M4 Max anchor: GPU [6.8] ms at 1080p native → megapixelFPSPerCore [N] (was 2.1, from 2026-10-13).
+Generation factor for M5: [kept 1.8 | changed to X]. Cost model: [pixels only | a + b·MP].
+Recommended profile now: [summary line]. Ten minutes in Central Yharnam with it: [min/avg FPS].
 ```
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add docs/FINDINGS.md launcher/Model/Recommendation.swift launcher/Tests/main.swift docs/superpowers/plans/2026-12-07-recommended-settings.md
-git commit -m "launcher: calibrate the recommended settings on an M5 (FINDINGS)"
+git add docs/FINDINGS.md launcher/Model/Recommendation.swift launcher/Tests/main.swift docs/DESIGN_RECOMMENDED_SETTINGS.md docs/superpowers/plans/2026-12-07-recommended-settings.md
+git commit -m "launcher: calibrate the recommended settings (M4 Max anchor, M5 measured; FINDINGS)"
 ```
 
 ---
