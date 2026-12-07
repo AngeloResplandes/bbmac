@@ -126,7 +126,7 @@ if [[ ${1:-} == --test ]]; then
     out/loader-bounds-test
     # Patch builder and code patches (scripts/patches.py, scripts/cave.py and its modules).
     for suite in test_patches test_patch_guard test_code_patches test_cloth test_cloth_time test_air_drag \
-            test_effect_time test_foliage_time test_crash_guards; do
+            test_effect_time test_foliage_time test_crash_guards test_fov test_mods; do
         PYTHONPATH=tests "${PYTHON:-python3}" -m unittest "$suite"
     done
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_mac_menu.c -o out/mac-menu-test

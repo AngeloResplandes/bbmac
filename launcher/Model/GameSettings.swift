@@ -161,6 +161,10 @@ struct GameSettings: Equatable {
     /// BB_STEADY_CLOTH=1). Off by default: with it the game crashed after ~10 minutes uncapped at 120 Hz
     /// (docs/FINDINGS.md, 2026-12-07).
     var steadyCloth = false
+    /// bbport.ini fov: the camera's vertical field of view in degrees (30-90; the game's is 43).
+    /// run.sh scales every camera of the game's camera table by fov / 43 (scripts/fov.py), at start.
+    var fieldOfView = 43
+    static let fieldOfViewRange = 30...90
     /// bbport.ini cheats= (the Mods & Cheats window; scripts/patches.py applies them at launch).
     /// Names the launcher does not list stay as read.
     var cheats: [String] = []
@@ -213,6 +217,7 @@ struct GameSettings: Equatable {
         metalfxWhiteSceneFix = ini["metalfx_white_scene_fix"] == "1"
         if let v = flag("texture_compression") { textureCompression = v }
         if let v = flag("steady_cloth") { steadyCloth = v }
+        if let v = ini["fov"].flatMap(Int.init) { fieldOfView = min(max(v, Self.fieldOfViewRange.lowerBound), Self.fieldOfViewRange.upperBound) }
         cheats = Cheats.parse(ini["cheats"])
     }
 
@@ -255,6 +260,7 @@ struct GameSettings: Equatable {
         ini["metalfx_white_scene_fix"] = metalfxWhiteSceneFix ? "1" : "0"
         ini["texture_compression"] = textureCompression ? "1" : "0"
         ini["steady_cloth"] = steadyCloth ? "1" : "0"
+        ini["fov"] = fieldOfView == 43 ? nil : String(fieldOfView)
         ini["cheats"] = Cheats.format(cheats)
     }
 

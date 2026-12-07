@@ -201,13 +201,17 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--enabled', choices=('0', '1'), default='1')
     parser.add_argument('--report', action='store_true', help='print the mods and conflicts as JSON')
+    parser.add_argument('--layer', type=Path, action='append', default=[],
+                        help="the port's own generated files (a dvdroot_ps4 inside, fov.py), below "
+                             'the mods and applied without them too')
     args = parser.parse_args()
     if args.report:
         print(report(args.mods_dir, args.config))
         return
     if not args.game or not args.out:
         parser.error('the game folder and --out are required')
-    layers = []
+    # The port's own layers first, so a mod that replaces the same file wins (Supermedo/bloodborne_pc).
+    layers = [(layer.name, layer) for layer in args.layer if layer.is_dir()]
     if args.enabled == '1':
         # shadPS4's loose overlay convention, beside the original game.
         legacy = Path(str(args.game.resolve()) + '-mods')

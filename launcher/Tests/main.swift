@@ -144,6 +144,14 @@ do {
     var clothFile = IniFile(text: "")
     clothOn.apply(to: &clothFile)
     check(clothFile["steady_cloth"] == "1", "steady_cloth=1 is written")
+    check(defaults.fieldOfView == 43 && file["fov"] == nil, "field of view: the game's 43 by default, no fov key")
+    check(GameSettings(ini: IniFile(text: "fov=60\n")).fieldOfView == 60, "fov=60 is read")
+    check(GameSettings(ini: IniFile(text: "fov=200\n")).fieldOfView == 90, "fov is clamped to 90")
+    var wide = GameSettings()
+    wide.fieldOfView = 55
+    var wideFile = IniFile(text: "")
+    wide.apply(to: &wideFile)
+    check(wideFile["fov"] == "55", "fov=55 is written")
     check(file["game_timing"] == "fixed", "apply writes the game timing key")
     check(file["display"] == nil, "main display: no display key")
     let uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
