@@ -38,6 +38,13 @@ WINDOW = ("Frame stats: 60.0 FPS, worst frame 20.3 ms (vblank 60 Hz); 0 shader/p
 PREFIX = "2026-12-07T20:32:41.454-03:00 INFO   "
 
 
+def memory_line(free, decompressed, images=1.27, evicted=0, written=0):
+    """A Memory line as host/bbgpu_memory.h bbgpu_mem_format prints it."""
+    return (f"Memory: Mac free {free:.2f} GB, compressor 4.4 GB, swap 2.5 GB, decompressed {decompressed} MB/s; "
+            f"game 3.2 GB (0.5 resident); host 4.9 GB (1.0 resident): images {images:.2f} GB, buffers 0.84 GB, "
+            f"malloc 0.85 GB, guest view 1.7 GB (1.7 shared); images evicted {evicted}, written back {written}")
+
+
 class StallReportTest(unittest.TestCase):
     def test_parse_fields(self):
         s = stall_report.parse_spike(FAULT)
@@ -75,6 +82,34 @@ class StallReportTest(unittest.TestCase):
         self.assertRegex(text, r'fault\s+1\s+25%')
         self.assertRegex(text, r'main_thread\s+1\s+25%')
         self.assertIn('Fault wait in spikes: median 1.2 ms', text)
+
+    def test_parse_memory(self):
+        m = stall_report.parse_memory(PREFIX + memory_line(0.13, 85, evicted=12, written=3))
+        self.assertEqual((m['free'], m['compressor'], m['swap'], m['decompressed']), (0.13, 4.4, 2.5, 85))
+        self.assertEqual((m['game'], m['game_resident'], m['host'], m['host_resident']), (3.2, 0.5, 4.9, 1.0))
+        self.assertEqual((m['images'], m['buffers'], m['malloc'], m['guest'], m['guest_shared']),
+                         (1.27, 0.84, 0.85, 1.7, 1.7))
+        self.assertEqual((m['evicted'], m['written_back']), (12, 3))
+        self.assertIsNone(stall_report.parse_memory(WINDOW))
+        self.assertIsNone(stall_report.parse_memory('GPU memory: 6000 MiB allocated'))
+
+    def test_memory_summary(self):
+        text = stall_report.report([
+            WINDOW, memory_line(0.40, 10),
+            WINDOW.replace('60.0 FPS', '45.0 FPS'), memory_line(0.11, 200, images=1.50, evicted=3, written=1),
+            PREFIX + WINDOW.replace('60.0 FPS', '58.0 FPS'), PREFIX + memory_line(0.13, 30, evicted=2)])
+        self.assertIn('Memory lines: 3', text)
+        self.assertIn('  Mac free GB        0.40    0.11    0.13', text)
+        self.assertIn('  images GB          1.27    1.50    1.27', text)
+        self.assertIn('  decompr. MB/s     10.00  200.00   30.00', text)
+        self.assertIn('  images evicted 5, written back 1', text)
+        self.assertIn('Decompression vs FPS: busiest 1 windows (>= 200 MB/s) median 45.0 FPS; '
+                      'quietest 1 (<= 10 MB/s) median 60.0 FPS', text)
+
+    def test_memory_without_windows(self):
+        text = stall_report.report([memory_line(0.40, 10)])
+        self.assertIn('Memory lines: 1', text)
+        self.assertNotIn('Decompression vs FPS', text)
 
 
 if __name__ == '__main__':
