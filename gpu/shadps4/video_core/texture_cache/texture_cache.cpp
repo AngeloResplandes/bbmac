@@ -1241,8 +1241,8 @@ void TextureCache::GarbageCollectImages() {
                             budget / 1048576.0, charged / 1048576.0, resident / 1048576.0,
                             live_reference ? "BB_GC_RESIDENT_REF=live"
                                            : "the guest memory buffers as the previous layout",
-                            cap_text, trigger_gc_memory / 1048576.0, pressure_gc_memory / 1048576.0,
-                            critical_gc_memory / 1048576.0);
+                            cap_text, marks.collect / 1048576.0, marks.pressure / 1048576.0,
+                            marks.critical / 1048576.0);
             }
         }
     }
