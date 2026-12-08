@@ -3170,3 +3170,44 @@ in % of one core:
 - So about 3.8 cores busy plus the GPU 77% busy (12.9 ms of 16.7) for 60 FPS. Spin waits on
   the host (recorder 20 us, draw pipe stage B 50 us on this 10-core Mac, fault pickup) and five
   draw-prep workers are the candidates for cutting CPU power; the GPU's share needs powermetrics.
+
+### Power per variant on the route (2026-12-08, passes pow1-*)
+
+`powermetrics --samplers cpu_power,gpu_power,thermal -i 5000` (run by the user) while
+`out/perf/pow1.sh` ran 9 route passes without ballast, interleaved, 4 minutes apart. Window per
+pass: 45 s after start to 10 s before the end.
+
+| pass | CPU W | GPU W | S-cluster MHz | thermal samples N/M/H | FPS median | windows < 57 | us/draw |
+|---|---|---|---|---|---|---|---|
+| ref-1 | 12.06 | 2.52 | 3821 | 13/7/1 | 60.0 | 1 | 5.53 |
+| spin0-1 (`BB_PIPE_SPIN_US=0`) | 10.03 | 2.50 | 3425 | 7/5/10 | 59.8 | 3 | 6.31 |
+| ultra-1 (no effect, see below) | 8.96 | 2.76 | 2966 | 6/4/12 | 59.7 | 8 | 7.02 |
+| nopipe-1 (`BB_DRAW_PIPE=0`) | 7.85 | 2.48 | 2846 | 5/4/15 | 58.6 | 10 | 13.95 |
+| ref-2 | 7.54 | 2.59 | 2603 | 4/4/16 | 59.5 | 10 | 7.53 |
+| nopipe-2 | 7.33 | 2.38 | 2727 | 4/4/16 | 58.6 | 11 | 14.93 |
+| ultra-2 | 7.56 | 2.29 | 2686 | 4/4/16 | 59.7 | 10 | 7.61 |
+| spin0-2 | 7.13 | 2.59 | 2506 | 4/4/16 | 59.3 | 11 | 7.88 |
+| ref-3 | 6.86 | 2.46 | 2435 | 3/4/17 | 59.0 | 11 | 7.78 |
+
+- **Four minutes do not cool the Air.** Pressure is back to Nominal in every gap (idle 0.05 W),
+  but the chassis stays warm: the first pass reached Moderate after 114 s and Heavy after 149 s;
+  from the fifth pass on, Moderate after 65 s and Heavy after 85 s. The pass means above mostly
+  track that drift, not the variants.
+- **Split by thermal level, the picture is clear.** While Nominal (after the first 45 s), every
+  pass drew 12.1-12.6 W of CPU, whatever the variant. Under Heavy, macOS holds the CPU to
+  4.3-5 W (9.4 W only in ref-1's single Heavy sample), S-cluster about 2.4 GHz. The GPU stays
+  at 2.3-2.8 W and about 800 MHz throughout: the CPU is three quarters of the power.
+- **Under Heavy the route still runs at a median of 59.0-59.5**, with about 11 windows under 57
+  instead of 1, CPU time per draw 7.8 us instead of 5.5, and the game's CPU time per frame
+  (`game_cpu_ms` in the CSV) up from 16.1 ms to 30.0 ms. The game fits in about 5 W of CPU; the
+  12.4 W it draws while cool mostly buys clock speed it doesn't need at a 60 cap, and that heat
+  is what triggers the clamp.
+- **Spin waits are not a lever:** spin 0 drew 12.50 and 12.30 W while Nominal (refs 12.36-12.56).
+- **The draw pipe stays on:** off saves nothing measurable and doubles CPU time per draw
+  (13.95 and 14.93 us), with FPS medians of 58.6.
+- **`BB_UPSCALE_PRESET=4` did nothing:** both ultra passes rendered 960x540 like the refs
+  (`Patches: scene 960x540`; the scene size comes from the ini's preset through the patches).
+  The two ultra passes are effectively more references. GPU power is only about 2.5 W anyway, so
+  a lower render size can give the CPU about 1 W at most.
+- Next: measure in the hot steady state (a long soak, not cold passes) and test what lowers the
+  clock while cool: macOS Low Power Mode, and a lower QoS for game threads (`BB_GAME_QOS`).
