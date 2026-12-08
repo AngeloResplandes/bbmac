@@ -123,6 +123,9 @@ if [[ ${1:-} == --test ]]; then
     /usr/bin/clang++ -std=c++20 -O1 -Wall -Wextra -Werror -Igpu/shim tests/test_mac_settings.cpp \
         gpu/shim/bbport_settings.cpp gpu/shim/bbport_mac_settings.cpp -o out/mac-settings-test
     out/mac-settings-test
+    # The texture collector's marks and image cap (gpu/shim/bbport_image_budget.h).
+    /usr/bin/clang++ -std=c++20 -O1 -Wall -Wextra -Werror -Igpu/shim tests/test_image_budget.cpp -o out/image-budget-test
+    out/image-budget-test
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_mac_menu_assets.py
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_exit_menu_assets.py
     # The loader's patch bounds (src/loader_bounds.h); test_code_patches.py runs it on the patch
