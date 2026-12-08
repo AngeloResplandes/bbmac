@@ -2891,3 +2891,41 @@ measuring Frame stats windows:
   of the frame (docs/DESIGN_RECOMMENDED_SETTINGS.md). M5 factor 3.5 → 1.36. The M5 Air now gets
   1920 × 1080 MetalFX Performance at 60; the M4 Max on its own display 3456 × 1944 MetalFX Quality
   (was 2560 × 1440 native).
+
+### 2026-12-07: M5 stall baseline (perf-m5-stalls, Milestone 0)
+
+docs/superpowers/specs/2026-12-07-m5-stall-optimization-design.md. Build 127329d (fault wait split in
+the spike line); 1920 × 1080 MetalFX Performance; M5 MacBook Air, 16 GB, macOS 27.2.1, on AC.
+Scripted passes: `tools/m5_pass.sh` (route = Central Yharnam replay at the 60 cap with
+`BB_BENCH_MIN_DRAWS=300`, the scene draws ~964 a frame; stand = 30 s uncapped on the calibration
+save), warm shared GPU cache, 90 s cool-downs, thermal state 0 → 1 (fair). Play = the user,
+~12 min in the game (`0.5.17-perf0`, launcher session log). Report: `tools/stall_report.py`.
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault share | fault wait median / p90 |
+|---|---|---|---|---|---|---|---|---|
+| route 1 | 57.2 | 36.2 | 16/32 | 9 | 466 | 11 | 84% | 5.2 / 15.1 ms |
+| route 2 | 54.2 | 34.8 | 20/32 | 10 | 466 | 16 | 82% | 6.8 / 18.3 ms |
+| stand 1 (uncapped) | 110.3 | 90.5 | 0/8 | 0 | 35 | 7 | 23% | 1.4 / 18.2 ms |
+| stand 2 (uncapped) | 111.5 | 95.6 | 0/8 | 0 | 30 | 6 | 10% | 1.1 / 13.6 ms |
+| play, 12 min | 49.0 | 27.3 | 117/142 | 81 | 2534 | 56 | 84% | 5.7 / 14.3 ms |
+
+Other causes in route/play: drawable 4-5%, main thread 1-5%, area load 1-3%, compile 0 (warm).
+Two route passes of the same build differ by ~5% in FPS and ~10% in spike count: A/B differences
+smaller than that need repeats.
+
+Fault wait split, summed over the printed spikes (ms):
+
+| run | host pickup | locks+work | protect relay | reply and game side |
+|---|---|---|---|---|
+| route 1 | 1671 (48%) | 526 (15%) | 831 (24%) | 420 (12%) |
+| route 2 | 2049 (50%) | 156 (4%) | 1068 (26%) | 821 (20%) |
+| play | 9092 (48%) | 1865 (10%) | 4800 (25%) | 3155 (17%) |
+
+- The GPU is not the limit: the same scenes stand at ~110 FPS uncapped. The dips are CPU-side
+  waits on relayed write faults while moving through the world.
+- **Host pickup** (push → the host's single fault thread takes the record) is the largest part.
+  It includes waiting behind earlier faults of the same burst on that one thread, not only the
+  thread's wake-up. Next: F1 (fault thread QoS and spin) measures how much of it is wake-up; what
+  remains is queueing (several game threads faulting at once), which points at F2/F3.
+- **Protect relay** (the host asking the game process to change page protection and waiting) is
+  the second part, ~25%: F3 (game-side unprotect) removes it.
