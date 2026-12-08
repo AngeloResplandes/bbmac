@@ -58,27 +58,28 @@ it after the pass. All comparisons are done with `BALLAST_GB=3` and without.
 **Memory line.** With `BB_FRAME_STATS=1`, the GPU host prints one line per 5 s Frame stats window:
 
 ```
-Memory: Mac free 0.13 GB, compressor 4.4 GB, swap 2.5 GB, decompressed 85 MB/s; game 3.2 GB (0.5 resident); host 4.9 GB (1.0 resident): images 1.27 GB, buffers 0.84 GB, malloc 0.85 GB, guest view 1.7 GB
+Memory: Mac free 0.13 GB, compressor 4.4 GB, swap 2.5 GB, decompressed 85 MB/s; game 3.2 GB (0.5 resident); host 4.9 GB (1.0 resident): images 1.27 GB, buffers 0.84 GB, malloc 0.85 GB, guest view 1.7 GB (1.7 shared); images evicted 12, written back 3
 ```
 
 - Mac: `host_statistics64(HOST_VM_INFO64)` (free, compressor pages, decompressions since the last
   line) and `sysctl vm.swapusage`.
-- game / host: `task_info(TASK_VM_INFO)` `phys_footprint` and `resident_size`. The host reads the
-  game's through the game's pid (the host already knows it from the shared block); if
-  `task_for_pid` is refused, it reads `proc_pid_rusage(RUSAGE_INFO_V4)` `ri_phys_footprint`.
-- images: the texture cache's allocated bytes (already in `BbStats::gc_allocated_bytes`);
-  buffers: Metal device allocated minus images; malloc: `malloc_zone_statistics(NULL)`
-  `size_in_use`; guest view: the host's resident bytes in the guest range (`mach_vm_region` walk,
-  counted at most once per 5 s).
+- host: `task_info(TASK_VM_INFO)` `phys_footprint` and `resident_size`; game: through the game's
+  pid from the shared block, with `proc_pid_rusage(RUSAGE_INFO_V4)` (`task_for_pid` is refused
+  for a process that is not the host's child).
+- images: the collector's usage (`BbStats::gc_used_bytes`: Metal allocated minus resident
+  buffers, what the marks compare); buffers: the resident buffers (`BbStats::gc_resident_bytes`);
+  malloc: `malloc_zone_statistics(NULL)` `size_in_use`; guest view: the host's resident bytes in
+  the guest range (`mach_vm_region` walk, once per 5 s), and the part in shared regions.
+- images evicted and written back since the previous line (the collector's counts).
 
 `tools/stall_report.py` summarizes the Memory lines (first, peak and last of each item) and
 prints the FPS of the windows with the most and the least decompression, so the link between
 paging and slow windows shows in one report.
 
 **Shared or copied guest memory.** The host maps guest memory from the game's Mach named entry
-(`runtime_memory_pool_entry()`), which should share pages. Check: during a pass, the system's
-used memory (free + compressor + file-backed, from `HOST_VM_INFO64`) is compared with the two
-footprints. If their sum exceeds system use by about the guest view, the pages are shared and
+(`runtime_memory_pool_entry()`), which should share pages. Check: the `share_mode` of the host's
+guest-range regions (a named entry reads `SM_TRUESHARED`; checked on this Mac on arm64 and under
+Rosetta), printed as the guest view's shared part. If at least 90% of the guest view is shared,
 `__GUESTRSV` is counted twice by `footprint`; if not, there is a second copy, and removing it
 becomes the first cut.
 
@@ -95,13 +96,15 @@ budget = min(budget as today, image cap)
 
 where the image cap is a function of physical memory (`hw.memsize`). Its default for 16 GB comes
 from Part 0: the image bytes the route and the 30-minute session need, plus a margin; A/B of
-1.5 / 2 / 2.5 GB with `BB_IMAGE_BUDGET_MB=<MB>` (which sets the cap on any Mac). The marks keep
+2 / 2.5 / 3 GB with `BB_IMAGE_BUDGET_MB=<MB>` (which sets the cap on any Mac; 0: none). The
+collector's usage was ~2.0 GB on the route and 2.5 GB after 12 minutes of play, so 1.5 GB would
+evict constantly. The marks keep
 their percentages (collect 70%, pressure and critical as today). The function that turns physical
 memory, the working set and the charged buffers into marks moves into a small pure function with
 unit tests.
 
 The collector already evicts only images unused for several frames. A GPU-written image must be
-copied back to guest memory before eviction, which is costly, so the Frame stats line counts
+copied back to guest memory before eviction, which is costly, so the Memory line counts
 evictions and write-backs per window. A cap that makes the cache evict and reload the same images
 (write-backs every window in the route) is too small.
 
@@ -114,7 +117,9 @@ evictions and write-backs per window. A cap that makes the cache evict and reloa
   `malloc_zone_pressure_relief(NULL, 0)`;
 - normal: the marks return to the computed ones.
 
-`BB_MEMORY_PRESSURE=0` turns the reaction off. Each event is logged once with the bytes freed.
+`BB_MEMORY_PRESSURE=0` turns the reaction off and `=1` on (off by default until the A/B, per the
+rules); `=warn` / `=critical` start at that level, to test the reaction. Each event is logged once
+with what it freed.
 
 ## Part 2: what else the GPU host holds
 
