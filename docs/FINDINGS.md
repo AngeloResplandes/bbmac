@@ -3052,3 +3052,18 @@ which matches both the pass-to-pass drift and the user's 12-minute play (49 FPS 
 thread QoS cannot help with that. Next: measure with more free memory (other apps closed), then
 reduce the game's footprint (what the host's Malloc Large and owned graphics memory hold, whether
 __GUESTRSV is shared pages or a second copy).
+
+Confirmed the same night with the other apps closed (Brave quit; the Claude app left open; swap
+in use 2.5 → 1.3 GB before the passes), two route passes, 90 s apart:
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | decompression |
+|---|---|---|---|---|---|---|---|
+| Brave open (qos-off-1..4, foot-route2) | 41.4-56.0 | 31.8-40.6 | 16-26 | 9-17 | 503-596 | 12-19 | ~100 MB/s |
+| apps closed, pass 1 | 59.9 | 53.5 | 3/29 | 0 | 209 | 10 | 35 MB/s |
+| apps closed, pass 2 | 59.8 | 43.0 | 8/30 | 2 | 271 | 13 | 23 MB/s |
+
+The late part of the route holds 60 with memory free (pass 1: every window from 4 on at 59-60).
+Memory pressure is the main cause of the dips on the 16 GB M5; relayed faults and core class are
+secondary. User advice now: quit browsers and other large apps before playing. Port work: cut the
+game's footprint (host Malloc Large 0.7 GB, owned graphics 1.3 GB, __GUESTRSV 1.7 GB: shared or a
+second copy?) so it fits next to a browser.
