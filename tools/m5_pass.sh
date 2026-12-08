@@ -16,6 +16,9 @@
 #        out/perf/data-check-route/user/cache. `rm -rf out/perf/gpu-cache` gives a cold start.
 # Caller's job: leave about 90 s between passes (thermal cool-down) and keep the Mac free.
 # Exit status is the run's (the stall report is always printed).
+# BALLAST_GB=N (environment, not an argument): out/mem_ballast holds N GB beside the game for the
+#        whole pass, a reproducible stand-in for a browser
+#        (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md). Build it with build_macos.sh.
 # Profile: 1920x1080, MetalFX Performance. Extra VAR=value pairs go to the game (A/B switches).
 # Writes out/perf/<name>.{ini,log,csv} and prints the stall report. Uses only a scratch data
 # folder (out/perf/data-<name>), never ~/Library/Application Support/Bloodborne.
@@ -35,6 +38,11 @@ for a in "$@"; do
         exit 2
     fi
 done
+ballast=${BALLAST_GB:-0}
+if [[ ! $ballast =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "bad BALLAST_GB '$ballast' (a number of GB)" >&2
+    exit 2
+fi
 : "${BB_GAME_DIR:?set BB_GAME_DIR to the game folder}"
 P=$PWD/out/perf
 data=$P/data-$name
@@ -71,10 +79,37 @@ skip_intro=1
 show_fps=0
 texture_compression=1
 EOT
+ballast_pid=
+if awk -v gb="$ballast" 'BEGIN { exit !(gb > 0) }'; then
+    if [[ ! -x out/mem_ballast ]]; then
+        echo "out/mem_ballast missing: run bash build_macos.sh" >&2
+        exit 2
+    fi
+    out/mem_ballast "$ballast" > "$P/$name.ballast" &
+    ballast_pid=$!
+    trap 'kill "$ballast_pid" 2>/dev/null || true' EXIT
+    for _ in $(seq 240); do
+        grep -q '^ready ' "$P/$name.ballast" && break
+        if ! kill -0 "$ballast_pid" 2>/dev/null; then
+            echo "mem_ballast exited before it was ready" >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+    if ! grep -q '^ready ' "$P/$name.ballast"; then
+        echo "mem_ballast not ready after 120 s" >&2
+        exit 1
+    fi
+    echo "Ballast: $ballast GB"
+fi
 status=0
 env BB_DATA_DIR="$data" BB_USER_DIR="$data/user" BB_SAVE_DIR="$data/user/savedata" BB_CONFIG="$P/$name.ini" \
     BB_BENCH_OUT="$P/$name.csv" BB_FRAME_STATS=1 BB_MODS_ENABLED=0 BB_PATCHES_DIR="$P/no-patches" \
     "${mode[@]}" "$@" bash run.sh > "$P/$name.log" 2>&1 || status=$?
+if [[ -n $ballast_pid ]]; then
+    kill "$ballast_pid" 2>/dev/null || true
+    wait "$ballast_pid" 2>/dev/null || true
+fi
 grep -E '^Benchmark: (done|failed)' "$P/$name.log" | tail -1 || true
 [[ $status == 0 ]] || echo "run.sh exited $status" >&2
 python3 tools/stall_report.py "$P/$name.log"

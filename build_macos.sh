@@ -64,6 +64,9 @@ fi
 cflags=(-std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${ARCH[@]}")
 "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc src/probe.c "${runtime[@]}" src/gpu_process.c out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -framework CoreFoundation -o out/bb-probe
 echo "Built $PWD/out/bb-probe"
+# The memory ballast for the M5 memory passes (tools/mem_ballast.c, tools/m5_pass.sh BALLAST_GB).
+/usr/bin/clang -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g -Wall -Wextra -Werror \
+    tools/mem_ballast.c -o out/mem_ballast
 # Native arm64 GPU process (docs/DESIGN_NATIVE_GPU_PROCESS.md): the GPU
 # library built arm64 (scripts/macos/build_gpu_arm64.sh, needs deps/arm64 from
 # BB_DEPS_ARCH=arm64 scripts/macos/bootstrap_deps.sh) linked into out/bbgpu-host.
@@ -128,7 +131,7 @@ if [[ ${1:-} == --test ]]; then
     out/loader-bounds-test
     # Patch builder and code patches (scripts/patches.py, scripts/cave.py and its modules).
     for suite in test_patches test_patch_guard test_code_patches test_cloth test_cloth_time test_air_drag \
-            test_effect_time test_foliage_time test_crash_guards test_fov test_mods test_stall_report; do
+            test_effect_time test_foliage_time test_crash_guards test_fov test_mods test_stall_report test_mem_ballast; do
         PYTHONPATH=tests "${PYTHON:-python3}" -m unittest "$suite"
     done
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_mac_menu.c -o out/mac-menu-test
