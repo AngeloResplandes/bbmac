@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "bbport_image_budget.h"
+#include "bbport_memory_pressure.h"
 
 using namespace BbImageBudget;
 
@@ -87,6 +88,17 @@ int main() {
     CHECK(Squeeze(capped, 2600 * MiB, 2).collect == 1536 * MiB);
     CHECK(Squeeze(capped, 2600 * MiB, 2).critical == 1536 * MiB + (capped.critical - capped.collect));
 
+    // The pressure source's flags and BB_MEMORY_PRESSURE (bbport_memory_pressure.h).
+    CHECK(BbMemoryPressure::LevelFromFlags(DISPATCH_MEMORYPRESSURE_NORMAL) == 0);
+    CHECK(BbMemoryPressure::LevelFromFlags(DISPATCH_MEMORYPRESSURE_WARN) == 1);
+    CHECK(BbMemoryPressure::LevelFromFlags(DISPATCH_MEMORYPRESSURE_CRITICAL) == 2);
+    CHECK(BbMemoryPressure::StartLevel(nullptr, false) == -1);
+    CHECK(BbMemoryPressure::StartLevel(nullptr, true) == 0);
+    CHECK(BbMemoryPressure::StartLevel("", true) == 0);
+    CHECK(BbMemoryPressure::StartLevel("0", true) == -1);
+    CHECK(BbMemoryPressure::StartLevel("1", false) == 0);
+    CHECK(BbMemoryPressure::StartLevel("warn", false) == 1);
+    CHECK(BbMemoryPressure::StartLevel("critical", false) == 2);
     if (failures) {
         std::fprintf(stderr, "%d image budget checks failed\n", failures);
         return 1;

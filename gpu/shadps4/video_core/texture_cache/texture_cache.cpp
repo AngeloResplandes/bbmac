@@ -9,6 +9,8 @@
 #include "bbport_toggles.h"
 #include <sys/sysctl.h>
 #include "bbport_image_budget.h"
+#include "bbport_memory_pressure.h"
+#include "bbport_split.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/div_ceil.h"
@@ -59,6 +61,11 @@ TextureCache::TextureCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_
         pressure_gc_memory = DEFAULT_PRESSURE_GC_MEMORY;
         critical_gc_memory = DEFAULT_CRITICAL_GC_MEMORY;
         trigger_gc_memory = 0;
+    }
+    // bbport: the GPU host lowers the texture marks under the system's memory pressure
+    // (bbport_memory_pressure.h; BB_MEMORY_PRESSURE).
+    if (BbSplit::Host()) {
+        BbMemoryPressure::Start();
     }
 }
 
@@ -1196,6 +1203,26 @@ void TextureCache::GarbageCollectImages() {
             trigger_gc_memory = marks.collect;
             pressure_gc_memory = marks.pressure;
             critical_gc_memory = marks.critical;
+            // bbport: the system's memory pressure lowers the marks until it ends.
+            const int level = BbMemoryPressure::Level();
+            if (level != pressure_level) {
+                static constexpr const char* level_names[] = {"normal", "warning", "critical"};
+                const BbImageBudget::Marks next =
+                    BbImageBudget::Squeeze(marks, total_used_memory, level);
+                std::printf("Memory pressure %s: collector usage %.0f MiB, collect mark %.0f MiB "
+                            "(computed %.0f)\n",
+                            level_names[level], total_used_memory / 1048576.0,
+                            next.collect / 1048576.0, marks.collect / 1048576.0);
+                pressure_level = level;
+                pressure_used = total_used_memory;
+                pressure_report = level != 0 && total_used_memory >= next.collect;
+                pressure_freed_from = BbStats::gc_freed_images.load(std::memory_order_relaxed);
+            }
+            const BbImageBudget::Marks applied =
+                BbImageBudget::Squeeze(marks, pressure_used, pressure_level);
+            trigger_gc_memory = applied.collect;
+            pressure_gc_memory = applied.pressure;
+            critical_gc_memory = applied.critical;
             if (!marks_logged && layout != 0) {
                 marks_logged = true;
                 // bbport: with the budget, so a player's log tells where eviction starts on
@@ -1356,6 +1383,14 @@ void TextureCache::GarbageCollectImages() {
         configure(true);
         gc_kept = gc_kept_bytes = 0;
         lru_cache.ForEachItemBelow(below_tick, clean_up);
+    }
+    // bbport: what the first collection under a new memory pressure level freed (once per level).
+    if (pressure_report) {
+        pressure_report = false;
+        std::printf("Memory pressure: %llu images evicted, collector usage %.0f -> %.0f MiB\n",
+                    (unsigned long long)(BbStats::gc_freed_images.load(std::memory_order_relaxed) -
+                                         pressure_freed_from),
+                    pressure_used / 1048576.0, total_used_memory / 1048576.0);
     }
     // bbport: evictions under memory pressure, at most every 5 s (BB_FRAME_STATS or not).
     if (pressured || gc_downloads != 0) {
