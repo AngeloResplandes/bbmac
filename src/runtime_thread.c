@@ -165,6 +165,8 @@ int runtime_main_pthread(pthread_t *out) {
     return main_pthread_set;
 }
 
+static void apply_host_qos(const GuestThread *t);
+
 void runtime_thread_attach_main(void) {
     GuestThread *t=runtime_thread_current();
     snprintf(t->name,sizeof(t->name),"main");
@@ -173,6 +175,7 @@ void runtime_thread_attach_main(void) {
     uint64_t tid=0;
     pthread_threadid_np(NULL,&tid);
     printf("Runtime: guest thread 'main' is host thread %llu, handle %p\n",(unsigned long long)tid,(void *)t);
+    apply_host_qos(t);
 }
 
 void *runtime_thread_get_tcb(void) {
@@ -304,9 +307,13 @@ static void set_host_name(const char *name) {
  * so the band alone is not FMOD. Only threads named "FMOD..." in that band get
  * QOS_CLASS_USER_INTERACTIVE, so a late mix does not empty the audio queue without moving the
  * job workers ahead of bb:DrawRec, the GPU host or the main thread. The PC (52d4c75) boosts the
- * whole band; the Mac keeps to FMOD. */
-int runtime_thread_qos_boosted(const char *name,int prio) {
-    return name && !strncmp(name,"FMOD",4) && prio>0 && prio<=320;
+ * whole band; the Mac keeps to FMOD. BB_GAME_QOS (game_threads) is the M5 A/B: 1 also boosts the
+ * game's main and GXRenderThread, 2 also its EzWorkPool_Type* job workers (the ones kept out above). */
+int runtime_thread_qos_boosted(const char *name,int prio,int game_threads) {
+    if (!name) return 0;
+    if (game_threads && (!strcmp(name,"main") || !strcmp(name,"GXRenderThread"))) return 1;
+    if (game_threads>=2 && !strncmp(name,"EzWorkPool",10)) return 1;
+    return !strncmp(name,"FMOD",4) && prio>0 && prio<=320;
 }
 
 /* Called from the thread itself (pthread_set_qos_class_self_np only affects its caller): at
@@ -314,9 +321,10 @@ int runtime_thread_qos_boosted(const char *name,int prio) {
  * current thread. A boost is never taken back. BB_THREAD_QOS=0 turns it off (for A/B runs). */
 static void apply_host_qos(const GuestThread *t) {
 #ifdef __APPLE__
-    static int enabled=-1;
+    static int enabled=-1, game=-1;
     if (enabled<0) { const char *e=getenv("BB_THREAD_QOS"); enabled=!(e && !strcmp(e,"0")); }
-    if (enabled && runtime_thread_qos_boosted(t->name,t->attr.prio))
+    if (game<0) { const char *e=getenv("BB_GAME_QOS"); game=e?atoi(e):0; }
+    if (enabled && runtime_thread_qos_boosted(t->name,t->attr.prio,game))
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
 #else
     (void)t;

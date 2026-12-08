@@ -148,6 +148,7 @@ static void start_renderer(const BbGpuStart *request) {
 
 static void *ring_thread(void *unused) {
     (void)unused;
+    bbgpu_qos_apply_env("BB_RENDER_QOS", QOS_CLASS_UNSPECIFIED);
     BbGpuShared *s = g_shared;
     uint64_t dropped = 0;
     for (;;) {

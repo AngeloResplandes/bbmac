@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include "bbport_threads.h"
+#include "host/bbgpu_shared.h"
 
 #include <array>
 #include <atomic>
@@ -200,6 +201,7 @@ private:
 
     void Run(std::stop_token stop) {
         Common::SetCurrentThreadName("bb:DrawRec");
+        bbgpu_qos_apply_env("BB_RENDER_QOS", QOS_CLASS_UNSPECIFIED);
         on_stage_b = true;
 #ifdef _WIN32
         stage_b_tid.store(static_cast<u32>(GetCurrentThreadId()), std::memory_order_release);

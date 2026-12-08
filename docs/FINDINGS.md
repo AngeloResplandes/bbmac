@@ -2976,3 +2976,52 @@ Fault wait split, summed over the printed spikes (ms):
   points at F2/F3.
 - Cost of spinning: a 50 us spin per fault wait and idle spin of two threads between faults is
   cheap here, but unmeasured in power and thermals.
+
+### 2026-12-07: thread QoS on the M5 (4 P + 6 E cores)
+
+Same setup as the baseline and F1 (M5 Air, 1080p MetalFX Performance, route at the 60 cap, warm shared
+GPU cache, 120 s idle first, 90 s between passes, thermal state 0 or 1 before every pass, on AC). Ten
+passes, every variant between off passes (script `out/perf/qos.sh`, not committed). Switches (all
+default off / unchanged): `BB_GAME_QOS=1` (game `main` + `GXRenderThread` at user interactive),
+`BB_GAME_QOS=2` (also the `EzWorkPool*` job workers), `BB_PREP_QOS=initiated` (draw prep workers,
+default background), `BB_RENDER_QOS=interactive` (host `ring_thread` and `bb:DrawRec`).
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault / main_thread / other_thread / other (spikes) | spike main_cpu / game median (ms) |
+|---|---|---|---|---|---|---|---|---|
+| off 1 | 56.0 | 38.9 | 18/32 | 7 | 470 | 13 | 334 / 39 / 7 / 61 | 15.7 / 22.7 |
+| game1 1 | 51.0 | 25.2 | 24/36 | 18 | 585 | 35 | 351 / 42 / 1 / 127 | 14.9 / 25.0 |
+| game2 1 | 47.0 | 20.7 | 28/36 | 21 | 636 | 26 | 357 / 73 / 5 / 98 | 16.3 / 22.8 |
+| off 2 | 47.5 | 23.3 | 25/35 | 18 | 621 | 35 | 349 / 37 / 3 / 132 | 14.7 / 23.3 |
+| game2 2 | 44.2 | 21.9 | 29/38 | 24 | 658 | 22 | 408 / 38 / 6 / 129 | 15.6 / 26.2 |
+| game1 2 | 42.7 | 31.0 | 34/39 | 27 | 717 | 19 | 418 / 28 / 2 / 214 | 14.2 / 23.8 |
+| off 3 | 41.4 | 25.8 | 31/39 | 26 | 678 | 23 | 417 / 50 / 6 / 138 | 15.5 / 25.6 |
+| prep initiated | 47.2 | 27.0 | 26/36 | 20 | 655 | 21 | 356 / 41 / 3 / 218 | 15.7 / 24.5 |
+| render interactive | 51.3 | 29.9 | 23/34 | 16 | 576 | 12 | 354 / 40 / 4 / 129 | 14.2 / 22.9 |
+| off 4 | 50.5 | 15.2 | 22/35 | 16 | 582 | 37 | 336 / 45 / 6 / 151 | 15.2 / 23.7 |
+
+Against the mean of the adjacent off passes (FPS median):
+
+| variant | adjacent off mean | variant | change |
+|---|---|---|---|
+| game1 1 | 51.8 (off 1, 2) | 51.0 | -1.4% |
+| game2 1 | 51.8 (off 1, 2) | 47.0 | -9.2% |
+| game2 2 | 44.5 (off 2, 3) | 44.2 | -0.6% |
+| game1 2 | 44.5 (off 2, 3) | 42.7 | -3.9% |
+| prep initiated | 46.0 (off 3, 4) | 47.2 | +2.7% |
+| render interactive | 46.0 (off 3, 4) | 51.3 | +11.6% (vs off 4 alone: +1.6%) |
+
+- The off passes themselves span 41.4-56.0 FPS (the F1 "off" pair differed by 9%; here 56.0 -> 47.5
+  -> 41.4 -> 50.5): the FPS drift in the session is larger than any effect measured, so ±10% means
+  nothing and only both-pass wins count.
+- **Game threads: no effect.** Boosting `main` + `GXRenderThread` (1) or also the job workers (2)
+  did not lower the main thread's CPU in the spikes (median main_cpu 14.2-16.3 ms vs 14.7-15.7 off)
+  nor the spike frame time (game 22.8-26.2 vs 22.7-25.6 ms). The unaccounted ~5 ms of a slow frame is
+  not the main thread being scheduled late or its job workers running on E cores.
+- **Prep initiated:** +2.7%, under the 3% bar, one pass.
+- **Render interactive:** the best number (+11.6% over the mean of off 3 and 4, windows < 57 23 vs
+  26.5, fewer spikes and > 50 ms), but one pass only, and against its nearest off (off 4) just +1.6%:
+  the gain is mostly the drift between off 3 and off 4. It is not an AC winner by the rule (both
+  passes needed, +3% each).
+- **Decision:** no default changes. No variant wins on AC. Candidate for a repeat: `BB_RENDER_QOS=
+  interactive`; battery check pending (needs the user to unplug the Mac), and a second AC pass would
+  be needed for it to meet the rule.
