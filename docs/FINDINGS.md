@@ -3102,3 +3102,24 @@ window (`host/bbgpu_memory.h`), summarized by `tools/stall_report.py`.
   pass (0 images freed): its marks sit at 3.8 / 4.4 / 4.8 GB, above what the route uses.
 - Sampling the Memory line costs 10-20 ms (the guest-range region walk), so it runs on a
   background queue, not on the Frame stats thread.
+
+User session with 0.5.17-mem0 (2026-12-08 11:13, ~34 minutes of play, browser and the Claude app
+open, 1080p MetalFX Performance, 60 cap, fixed timing; `tools/stall_report.py` on the session
+log): 411 windows, FPS median 58.0, lowest 35.2, 176 under 57, 81 under 50; 86% of spikes are
+fault waits. The session split in sixths:
+
+| minutes | FPS median | windows < 57 | images peak | host footprint peak | swap peak | decompression median |
+|---|---|---|---|---|---|---|
+| 0-6 | 60.0 | 2 | 2.01 GB | 4.8 GB | 1.1 GB | 24 MB/s |
+| 6-11 | 59.8 | 13 | 2.50 GB | 5.5 GB | 1.3 GB | 18 MB/s |
+| 11-17 | 54.6 | 41 | 2.76 GB | 5.8 GB | 1.6 GB | 20 MB/s |
+| 17-23 | 53.5 | 47 | 2.77 GB | 5.8 GB | 2.6 GB | 15 MB/s |
+| 23-28 | 55.0 | 41 | 3.19 GB | 6.5 GB | 2.6 GB | 34 MB/s |
+| 28-34 | 57.4 | 32 | 3.41 GB | 6.9 GB | 3.1 GB | 58 MB/s |
+
+The texture cache grows all session (2.0 → 3.4 GB) and never evicts (0 images freed: the marks
+are 3822 / 4368 / 4805 MiB), taking the host from 4.8 to 6.9 GB while swap grows 1.1 → 3.1 GB and
+the FPS falls after minute ~11. Windows with the most decompression (top quarter, ≥ 58 MB/s)
+have a median of 55.2 FPS, the quietest quarter (≤ 11 MB/s) 58.6. The buffers stay at 3.45 GB
+and the game's footprint at 3.3 GB. This is the case Milestone 1's image cap targets: a real
+session needs ~1.4 GB more image memory than the route (2.0 GB), all of it areas left behind.
