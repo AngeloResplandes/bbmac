@@ -3025,3 +3025,30 @@ Against the mean of the adjacent off passes (FPS median):
 - **Decision:** no default changes. No variant wins on AC. Candidate for a repeat: `BB_RENDER_QOS=
   interactive`; battery check pending (needs the user to unplug the Mac), and a second AC pass would
   be needed for it to meet the rule.
+
+### 2026-12-08: the route's late slowdown is memory pressure, not faults or core class (M5, 16 GB)
+
+Same route passes as the sections above (`tools/m5_pass.sh`, default switches). Every pass runs
+the first ~10 Frame stats windows at a steady 60; after that each pass of a session is slower than
+the one before (off passes 56.0 → 47.5 → 41.4 → 50.5 FPS median), with thermal state only 0-1.
+In route windows 12-19 the spikes' main-thread CPU (12.7-14.3 ms) and fault wait (3.8-4.7 ms) stay
+the same from pass to pass while the game interval grows (20.7 → 25.0 ms): the main thread waits
+longer off CPU on something that is neither a relayed GPU fault nor CPU work.
+
+Memory during a route pass (`vm_stat 5`, `footprint` every 10 s; Brave and the Claude app open,
+~4.4 GB resident between them):
+
+- Free memory ~130 MB for the whole pass; the compressor holds ~4.4 GB; while moving through the
+  city the kernel decompresses 60-270 MB/s and compresses up to 800 MB/s during the load; swap in
+  use rose 1.8 → 2.5 GB over three passes.
+- bb-probe: footprint 3.2 GB (3.1 GB "Untagged" = guest memory the game wrote), resident only
+  ~0.4-0.7 GB: ~2.7 GB of the game's own memory sits compressed or swapped while it plays.
+- bbgpu-host: footprint 4.9 GB, resident ~1.0 GB: __GUESTRSV 1.7 GB (its view of guest memory),
+  graphics 2.1 GB (owned unmapped 1.27 GB + IOAccelerator 0.84 GB), Malloc Large 0.7 GB.
+
+So on a 16 GB Mac with a browser open the game runs with most of its memory compressed, and the
+threads that touch it wait for decompression and swap. That grows over a session (swap fills),
+which matches both the pass-to-pass drift and the user's 12-minute play (49 FPS median). F1 and
+thread QoS cannot help with that. Next: measure with more free memory (other apps closed), then
+reduce the game's footprint (what the host's Malloc Large and owned graphics memory hold, whether
+__GUESTRSV is shared pages or a second copy).
