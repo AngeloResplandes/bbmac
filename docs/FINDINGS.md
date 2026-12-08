@@ -3156,3 +3156,17 @@ with the memory state unchanged (swap ~2 GB, ~0.13 GB free in every pass).
   `mediaanalysisd` at ~200% during the idle wait, another Claude Code session compiling Swift.
 - Next: confirm throttling (powermetrics) and find what burns CPU/GPU time per frame (spin
   waits, per-draw cost), then redo any A/B with long cool-downs or short interleaved passes.
+
+### CPU time per thread on the cooled route (2026-12-08, pass mem1-cpu-1)
+
+Route, 5 GB ballast, after 20 minutes idle: FPS median 59.8, 2 windows under 57. Per-thread CPU
+from `proc_pidinfo(PROC_PIDTHREADINFO)` every 5 s (read-only, no signals), gameplay window,
+in % of one core:
+
+- Game (bb-probe, Rosetta): 204% in all. Main thread 92%, GXWorker 1-5 8% each (41%), Havok
+  workers 23%, CSChrThread 17%, GXRenderThread 7%, bb:GpuProtect 6%, PostProcess 7%.
+- GPU host: 174% in all. bb:DrawRec 44%, bb:MtlRecorder 34%, GpuCommandProcessor 32%,
+  bb:DrawPrep0-4 6.4% each (32%), unnamed (Metal/MoltenVK) 25%, bb:DrawScan 4%.
+- So about 3.8 cores busy plus the GPU 77% busy (12.9 ms of 16.7) for 60 FPS. Spin waits on
+  the host (recorder 20 us, draw pipe stage B 50 us on this 10-core Mac, fault pickup) and five
+  draw-prep workers are the candidates for cutting CPU power; the GPU's share needs powermetrics.
