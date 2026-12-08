@@ -7,19 +7,44 @@
 #        benchmark/savedata each pass).
 # stand: 30 s uncapped where a save loads (BB_PERF_STAND_SAVE, a savedata folder; default
 #        out/macdata-calib/user/savedata), as in the recommended-settings calibration.
+# route: BB_BENCH_MIN_DRAWS=300 because this scene draws ~960 per frame, below the default
+#        gameplay detector's 1000 (loading and menus draw under 70, so 300 still waits for gameplay).
+#        The route uses the default spike threshold at the 60 cap (1.25 x 1000/60 = 20.8 ms),
+#        the same as stand's BB_SPIKE_MS=20.8.
+# GPU cache: shared by every pass in out/perf/gpu-cache (symlinked as <data>/user/cache), so
+#        shader/pipeline compiles do not pollute A/B passes. Seeded once from
+#        out/perf/data-check-route/user/cache. `rm -rf out/perf/gpu-cache` gives a cold start.
+# Caller's job: leave about 90 s between passes (thermal cool-down) and keep the Mac free.
+# Exit status is the run's (the stall report is always printed).
 # Profile: 1920x1080, MetalFX Performance. Extra VAR=value pairs go to the game (A/B switches).
 # Writes out/perf/<name>.{ini,log,csv} and prints the stall report. Uses only a scratch data
 # folder (out/perf/data-<name>), never ~/Library/Application Support/Bloodborne.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-name=${1:?usage: m5_pass.sh <name> <route|stand> [VAR=value ...]}
+usage="usage: m5_pass.sh <name> <route|stand> [VAR=value ...]"
+name=${1:?$usage}
 kind=${2:?route or stand}
 shift 2
+if [[ ! $name =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "bad name '$name' (allowed: A-Za-z0-9._-)"$'\n'"$usage" >&2
+    exit 2
+fi
+for a in "$@"; do
+    if [[ ! $a =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+        echo "bad argument '$a' (expected VAR=value)"$'\n'"$usage" >&2
+        exit 2
+    fi
+done
 : "${BB_GAME_DIR:?set BB_GAME_DIR to the game folder}"
 P=$PWD/out/perf
 data=$P/data-$name
 rm -rf "$data"
 mkdir -p "$data/user" "$P/no-patches"
+if [[ ! -d $P/gpu-cache && -d $P/data-check-route/user/cache ]]; then
+    cp -R "$P/data-check-route/user/cache" "$P/gpu-cache"
+fi
+mkdir -p "$P/gpu-cache"
+ln -s "$P/gpu-cache" "$data/user/cache"
 case $kind in
 route)
     cp -R benchmark/savedata "$data/user/savedata"
@@ -53,3 +78,4 @@ env BB_DATA_DIR="$data" BB_USER_DIR="$data/user" BB_SAVE_DIR="$data/user/savedat
 grep -E '^Benchmark: (done|failed)' "$P/$name.log" | tail -1 || true
 [[ $status == 0 ]] || echo "run.sh exited $status" >&2
 python3 tools/stall_report.py "$P/$name.log"
+exit $status
