@@ -31,7 +31,8 @@ Relayed GPU faults (F1) and thread QoS were measured and don't move FPS (FINDING
 With a browser and the Claude app open on the 16 GB M5:
 
 - the route at 1080p MetalFX Performance, 60 cap: FPS median ≥ 58 and at most 5 Frame stats
-  windows under 57, measured with a 3 GB memory ballast (below);
+  windows under 57, measured with a 5 GB memory ballast (below; 3 GB did not reproduce the
+  browser case, FINDINGS 2026-12-08 Milestone 0);
 - a ~30-minute play session of the user's with the browser open holds the same.
 
 Owner's choices (2026-12-08): the browser + Claude case is the target; reduced textures are
@@ -53,7 +54,8 @@ acceptable if the identical-image steps are not enough (approach A: measure, the
 given size, writes every page, then rewrites a rotating slice every second so the pages stay
 active, like a browser's. It exits on SIGTERM or when its parent dies. `tools/m5_pass.sh` gains
 `BALLAST_GB=N`: it starts the ballast before the game, waits for it to report "ready", and stops
-it after the pass. All comparisons are done with `BALLAST_GB=3` and without.
+it after the pass. All comparisons are done with the reference ballast (`BALLAST_GB=5`, from the
+baseline) and without.
 
 **Memory line.** With `BB_FRAME_STATS=1`, the GPU host prints one line per 5 s Frame stats window:
 

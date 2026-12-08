@@ -3067,3 +3067,38 @@ Memory pressure is the main cause of the dips on the 16 GB M5; relayed faults an
 secondary. User advice now: quit browsers and other large apps before playing. Port work: cut the
 game's footprint (host Malloc Large 0.7 GB, owned graphics 1.3 GB, __GUESTRSV 1.7 GB: shared or a
 second copy?) so it fits next to a browser.
+
+## 2026-12-08: memory accounting on the 16 GB M5 (Milestone 0)
+
+Plan `docs/superpowers/plans/2026-12-08-m5-memory-footprint.md`, Task 5. Route passes
+(`tools/m5_pass.sh <name> route`, 1080p MetalFX Performance, 60 cap), 90 s apart, browser closed,
+the Claude app open. `BALLAST_GB=N` runs `tools/mem_ballast` (N GB, half-random pages, 1/64
+rewritten each second) beside the game. Each pass's GPU host printed a `Memory:` line per 5 s
+window (`host/bbgpu_memory.h`), summarized by `tools/stall_report.py`.
+
+| pass | FPS median | lowest | windows < 57 | < 50 | spikes | compressor peak | swap peak | decompression peak | quietest / busiest quarter FPS |
+|---|---|---|---|---|---|---|---|---|---|
+| no ballast 1 | 59.8 | 55.6 | 1/29 | 0 | 241 | 3.8 GB | 1.1 GB | 154 MB/s | 60.0 / 59.6 |
+| 3 GB 1 | 59.8 | 53.6 | 2/29 | 0 | 201 | 5.1 GB | 2.1 GB | 297 MB/s | 59.8 / 59.7 |
+| 3 GB 2 | 59.5 | 55.0 | 2/29 | 0 | 267 | 5.0 GB | 2.0 GB | 262 MB/s | 59.6 / 59.5 |
+| no ballast 2 | 59.6 | 54.9 | 5/29 | 0 | 322 | 2.2 GB | 1.9 GB | 90 MB/s | 59.8 / 59.7 |
+| 4 GB 1 | 59.8 | 45.2 | 5/29 | 1 | 282 | 5.2 GB | 2.6 GB | 301 MB/s | 57.7 / 59.3 |
+| 4 GB 2 | 59.8 | 43.9 | 8/30 | 3 | 326 | 5.1 GB | 2.4 GB | 258 MB/s | 59.9 / 59.4 |
+| 5 GB 1 | 58.3 | 38.9 | 12/31 | 5 | 455 | 5.0 GB | 3.9 GB | 309 MB/s | 57.8 / 54.4 |
+| 5 GB 2 | 58.4 | 42.0 | 13/31 | 6 | 439 | 5.0 GB | 2.9 GB | 255 MB/s | 53.5 / 59.4 |
+
+- **Reference ballast: 5 GB.** 3 GB does not reproduce the browser case (the compressor absorbs
+  it: 5 GB compressed, decompression up to ~300 MB/s, FPS unchanged); 4 GB starts to dip; 5 GB
+  gives more than 10 windows under 57 in both passes (lows 39-42), milder than Brave was (median
+  41-56) but the same shape. The compressor tops out near 5 GB in every ballast pass; what grows
+  with the ballast is swap (2.0 → 2.5 → 3-3.9 GB), so swap-in, not decompression alone, is what
+  slows the game: the decompression-vs-FPS quarters do not separate consistently.
+- **Guest memory is shared, not copied.** The host's guest-range regions are 100% shared in
+  every pass (`guest view X GB (X shared)`, Mach named entry = `SM_TRUESHARED`): `footprint`
+  counts `__GUESTRSV` twice; there is no second copy to remove.
+- **Owners at the peak (no ballast):** game 3.4 GB footprint; host 5.0 GB: resident buffers
+  3.45 GB (constant from the start: the guest arena and tables), images (collector usage)
+  2.0 GB, malloc 0.85 GB, guest view 1.0-2.2 GB (shared). The collector evicted nothing in any
+  pass (0 images freed): its marks sit at 3.8 / 4.4 / 4.8 GB, above what the route uses.
+- Sampling the Memory line costs 10-20 ms (the guest-range region walk), so it runs on a
+  background queue, not on the Frame stats thread.
