@@ -3123,3 +3123,36 @@ the FPS falls after minute ~11. Windows with the most decompression (top quarter
 have a median of 55.2 FPS, the quietest quarter (≤ 11 MB/s) 58.6. The buffers stay at 3.45 GB
 and the game's footprint at 3.3 GB. This is the case Milestone 1's image cap targets: a real
 session needs ~1.4 GB more image memory than the route (2.0 GB), all of it areas left behind.
+
+## 2026-12-08: image-cap A/B stopped: the M5 Air slows down as it heats (Milestone 1, Task 8)
+
+Round 1 of the image-cap A/B (route, 5 GB ballast, 90 s between passes, build f1b47b2) was
+stopped after 7 of 10 passes: the reference got slower pass after pass whatever the variant,
+with the memory state unchanged (swap ~2 GB, ~0.13 GB free in every pass).
+
+| pass (in order) | FPS median | windows < 57 | GPU thread us/draw | GPU busy ms/frame | images evicted |
+|---|---|---|---|---|---|
+| ref-1 | 59.7 | 2 | 5.99 | 12.7 | 0 |
+| cap 2048 MiB | 59.1 | 10 | 8.16 | 13.3 | 7269 |
+| cap 2560 MiB | 57.0 | 16 | 9.50 | 13.9 | 2031 |
+| ref-2 | 54.1 | 20 | 9.34 | 14.0 | 0 |
+| cap 3072 MiB (never reached) | 53.5 | 21 | 9.87 | 14.2 | 0 |
+| cap 2048 MiB | 45.7 | 29 | 9.27 | 14.4 | 6325 |
+| ref-3 | 42.6 | 30 | 9.29 | 15.0 | 0 |
+| ref after 20 min idle | 59.9 | 4 | 5.85 | 13.2 | 0 |
+
+- The GPU thread's CPU cost per draw rose ~55% and the GPU's time per frame ~18% over 35
+  minutes of back-to-back passes; after 20 minutes idle the same pass, with the same ballast
+  and swap, was back to 59.9 FPS and 5.85 us/draw. Within that one cooled pass us/draw still
+  climbs from ~4.6 (minutes 1-3) to 5.8-6.5 (last minute), where FPS drops to 55. Reading:
+  the fanless Air throttles under sustained load (not yet confirmed with powermetrics, which
+  needs sudo). 90 s between passes is far too short for A/B passes on this Mac.
+- The user's 34-minute mem0 session shows the same climb (us/draw ~5 at minutes 3-6, 8.3-8.6
+  from minute 16 on, FPS median 54-55 there), so heat, not only memory, explains the drops to
+  40-50 FPS in long sessions.
+- Image caps: 2048 and 2560 MiB evicted thousands of images and showed no gain in these
+  (drifting) passes; 3072 MiB is never reached on the route (images peak ~2.0 GB).
+- Also seen during the passes: `spotlightknowledged.updater` bursts at 110-137% CPU,
+  `mediaanalysisd` at ~200% during the idle wait, another Claude Code session compiling Swift.
+- Next: confirm throttling (powermetrics) and find what burns CPU/GPU time per frame (spin
+  waits, per-draw cost), then redo any A/B with long cool-downs or short interleaved passes.
