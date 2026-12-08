@@ -2929,3 +2929,50 @@ Fault wait split, summed over the printed spikes (ms):
   remains is queueing (several game threads faulting at once), which points at F2/F3.
 - **Protect relay** (the host asking the game process to change page protection and waiting) is
   the second part, ~25%: F3 (game-side unprotect) removes it.
+
+### 2026-12-07: F1, fault-path QoS and spin (M5)
+
+Same setup as the baseline (M5 Air, 1080p MetalFX Performance, route at the 60 cap, warm shared GPU
+cache, 90 s cool-downs, 120 s idle first, thermal state 0 or 1 before every pass). Switches:
+`BB_FAULT_QOS=interactive` (host fault thread and the game's `bb:GpuProtect`) and
+`BB_FAULT_SPIN_US=50` (the faulting thread's reply wait, the host's protect acknowledgement wait, and
+the two ring waits: the host's fault ring peek and `bb:GpuProtect`'s protect ring peek,
+`bbgpu_ring_peek_spin`). Defaults stay off.
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault spikes (share) | fault wait median / p90 |
+|---|---|---|---|---|---|---|---|---|
+| off 1 | 55.2 | 33.5 | 19/32 | 10 | 516 | 16 | 327 (63%) | 3.5 / 9.0 ms |
+| on 1 (QoS + spin) | 54.5 | 34.2 | 19/31 | 5 | 508 | 10 | 95 (19%) | 1.9 / 4.6 ms |
+| off 2 | 50.2 | 25.7 | 25/35 | 17 | 572 | 16 | 306 (53%) | 3.3 / 7.0 ms |
+| on 2 (QoS + spin) | 49.0 | 34.1 | 26/35 | 22 | 596 | 10 | 82 (14%) | 1.9 / 3.5 ms |
+| QoS only | 48.6 | 31.2 | 26/35 | 18 | 597 | 12 | 343 (57%) | 3.3 / 6.4 ms |
+| spin only | 54.1 | 28.4 | 20/33 | 11 | 528 | 11 | 184 (35%) | 2.6 / 5.1 ms |
+
+Fault wait split, summed over the printed spikes (ms):
+
+| run | host pickup | locks+work | protect relay | reply and game side |
+|---|---|---|---|---|
+| off 1 | 1017 | 606 | 776 | 271 |
+| on 1 | 463 | 478 | 450 | 259 |
+| off 2 | 999 | 458 | 796 | 339 |
+| on 2 | 416 | 314 | 513 | 267 |
+| QoS only | 895 | 424 | 812 | 415 |
+| spin only | 684 | 439 | 571 | 311 |
+
+- The fault path itself got faster with both switches: median wait 3.4 -> 1.9 ms, p90 ~8 -> ~4 ms,
+  host pickup halved, protect relay down a third to a half, and the spikes caused by a fault fell
+  by 70-75% (327 -> 95, 306 -> 82). Spin alone gets about half of that, QoS alone nothing
+  measurable (a thread that is already running gains nothing from a higher class).
+- The frames did not get better: total spikes stayed at 508-596 (the same frames are still over
+  the threshold, now classified `other`: 95 -> 202, 154 -> 367), FPS median did not rise (54.5 vs
+  55.2, 49.0 vs 50.2) and windows under 50 went 10 -> 5 and 17 -> 22. The two "off" passes differ
+  by 9% in FPS, more than the noise of the baseline (5%), so a 1-2% FPS difference says nothing.
+- **Decision: F1 does not win** by the rule (fault wait and fault spikes both down >= 10% in both
+  pairs, with FPS median not lower): the fault numbers pass, FPS is lower in both pairs (-1.3%,
+  -2.4%, within noise but not "not lower"). No extra pair was run: the rule needs both pairs, and a
+  third could not undo the two. Both defaults stay off (`BB_FAULT_QOS` unset, `BB_FAULT_SPIN_US`
+  unset = 0). The spikes are not decided by the fault wait: removing ~1.5 ms of it moves the frames
+  to another cause. The remaining ~1.9 ms wait is queueing and the protect round trip, which
+  points at F2/F3.
+- Cost of spinning: a 50 us spin per fault wait and idle spin of two threads between faults is
+  cheap here, but unmeasured in power and thermals.

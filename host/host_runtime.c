@@ -293,10 +293,14 @@ void runtime_memory_gpu_protect(uintptr_t address, uint64_t size, int read, int 
     const BbGpuProtect record = {{BBGPU_REC_PROTECT, sizeof record}, address, size, (uint32_t)read, (uint32_t)write, seq, 0};
     while (bbgpu_ring_push(g_shared, &g_shared->protect, &record, UINT64_C(1000000000))) game_alive_or_exit();
     pthread_mutex_unlock(&protect_lock);
+    static uint64_t spin_ns = UINT64_MAX; /* read once; a racing first read sets the same value */
+    if (spin_ns == UINT64_MAX) spin_ns = bbgpu_env_us_ns("BB_FAULT_SPIN_US");
+    uint64_t spin = spin_ns;
     for (;;) {
         const uint32_t done = __atomic_load_n(&g_shared->protect_done, __ATOMIC_ACQUIRE);
         if ((int32_t)(done - seq) >= 0) break;
-        if (bbgpu_wait_word(&g_shared->protect_done, done, UINT64_C(1000000000))) game_alive_or_exit();
+        if (bbgpu_wait_word_spin(&g_shared->protect_done, done, UINT64_C(1000000000), spin)) game_alive_or_exit();
+        spin = 0;
     }
     bbgpu_fault_protect_ns += bbgpu_now_ns() - start;
 }

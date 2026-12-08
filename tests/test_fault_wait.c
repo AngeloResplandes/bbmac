@@ -20,6 +20,17 @@ static void *changer(void *unused) {
     return NULL;
 }
 
+static BbGpuShared *block;
+
+static void *pusher(void *unused) {
+    (void)unused;
+    const struct timespec t = {0, 2000000}; /* 2 ms */
+    nanosleep(&t, NULL);
+    const BbGpuFault fault = {{BBGPU_REC_FAULT, sizeof(BbGpuFault)}, UINT64_C(0x7000002000), 7, 1, 5};
+    assert(bbgpu_ring_push(block, &block->faults, &fault, UINT64_C(1000000000)) == 0);
+    return NULL;
+}
+
 int main(void) {
     word = mmap(NULL, 16384, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     assert(word != MAP_FAILED);
@@ -59,6 +70,26 @@ int main(void) {
     /* The fault record carries its push time and stays 8-byte sized. */
     const BbGpuFault fault = {{BBGPU_REC_FAULT, sizeof(BbGpuFault)}, UINT64_C(0x7000001000), 3, 1, 123};
     assert(fault.pushed_ns == 123 && sizeof(BbGpuFault) % 8 == 0);
+    /* bbgpu_ring_peek_spin: empty ring, NULL after the spin and the timeout. */
+    block = mmap(NULL, BBGPU_SHARED_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    assert(block != MAP_FAILED);
+    bbgpu_shared_init(block);
+    const uint64_t t1 = bbgpu_now_ns();
+    assert(bbgpu_ring_peek_spin(block, &block->faults, 3000000, 1000000) == NULL);
+    assert(bbgpu_now_ns() - t1 >= 3000000);
+    assert(bbgpu_ring_peek_spin(block, &block->faults, 1000000, 0) == NULL);
+    /* A record pushed by another thread during the spin (50 ms) is returned. */
+    pthread_create(&thread, NULL, pusher, NULL);
+    const BbGpuRecord *rec = bbgpu_ring_peek_spin(block, &block->faults, UINT64_C(1000000000), 50000000);
+    assert(rec && rec->type == BBGPU_REC_FAULT && ((const BbGpuFault *)rec)->slot == 7);
+    bbgpu_ring_pop(&block->faults, rec);
+    pthread_join(thread, NULL);
+    /* Pushed before the call: returned at once, with or without a spin. */
+    const BbGpuFault again = {{BBGPU_REC_FAULT, sizeof(BbGpuFault)}, UINT64_C(0x7000003000), 8, 0, 6};
+    assert(bbgpu_ring_push(block, &block->faults, &again, UINT64_C(1000000000)) == 0);
+    rec = bbgpu_ring_peek_spin(block, &block->faults, 1000000, 100000);
+    assert(rec && ((const BbGpuFault *)rec)->slot == 8);
+    bbgpu_ring_pop(&block->faults, rec);
     puts("PASS: fault wait helpers");
     return 0;
 }

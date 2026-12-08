@@ -184,9 +184,11 @@ static void *ring_thread(void *unused) {
 extern __thread uint64_t bbgpu_fault_protect_ns; /* host_runtime.c */
 static void *fault_thread(void *unused) {
     (void)unused;
+    bbgpu_qos_apply_env("BB_FAULT_QOS", QOS_CLASS_UNSPECIFIED);
+    const uint64_t spin_ns = bbgpu_env_us_ns("BB_FAULT_SPIN_US");
     BbGpuShared *s = g_shared;
     for (;;) {
-        const BbGpuRecord *r = bbgpu_ring_peek(s, &s->faults, UINT64_C(1000000000));
+        const BbGpuRecord *r = bbgpu_ring_peek_spin(s, &s->faults, UINT64_C(1000000000), spin_ns);
         if (!r) continue;
         const BbGpuFault fault = *(const BbGpuFault *)r;
         bbgpu_ring_pop(&s->faults, r);

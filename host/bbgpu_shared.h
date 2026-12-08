@@ -426,6 +426,22 @@ static inline const BbGpuRecord *bbgpu_ring_peek(BbGpuShared *s, BbGpuRing *ring
     }
 }
 
+/* bbgpu_ring_peek, polling the ring up to spin_ns first (a consumer that expects the next record
+ * soon: the fault and protect relays). Same results. */
+static inline const BbGpuRecord *bbgpu_ring_peek_spin(BbGpuShared *s, BbGpuRing *ring, uint64_t timeout_ns,
+                                                    uint64_t spin_ns) {
+    if (spin_ns) {
+        const uint64_t until = bbgpu_now_ns() + spin_ns;
+        do {
+            for (int i = 0; i < 64; ++i) {
+                if (__atomic_load_n(&ring->head, __ATOMIC_ACQUIRE) != ring->tail) return bbgpu_ring_peek(s, ring, 0);
+                bbgpu_cpu_relax();
+            }
+        } while (bbgpu_now_ns() < until);
+    }
+    return bbgpu_ring_peek(s, ring, timeout_ns);
+}
+
 static inline void bbgpu_ring_pop(BbGpuRing *ring, const BbGpuRecord *record) {
     __atomic_store_n(&ring->tail, ring->tail + record->bytes, __ATOMIC_RELEASE);
     __atomic_fetch_add(&ring->tail_seq, 1, __ATOMIC_SEQ_CST);
