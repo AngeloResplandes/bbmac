@@ -141,6 +141,11 @@ if [[ ${1:-} == --test ]]; then
     /usr/bin/clang -arch x86_64 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g \
         -Wall -Wextra -Werror -I. tests/test_bbgpu_rings.c -o out/bbgpu-rings-test
     arch -x86_64 out/bbgpu-rings-test
+    # Spin-then-wait, QoS and environment helpers (host/bbgpu_shared.h), both architectures.
+    /usr/bin/clang -arch x86_64 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g \
+        -Wall -Wextra -Werror -I. tests/test_fault_wait.c -o out/fault-wait-test
+    arch -x86_64 out/fault-wait-test
+    arch -arm64 out/fault-wait-test
     # The GPU process split end to end (opens the host's window for a moment).
     if [[ -x out/bbgpu-host ]]; then
         "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc tests/test_gpu_split.c "${runtime[@]}" src/gpu_process.c \

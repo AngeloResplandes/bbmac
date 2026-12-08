@@ -16,8 +16,11 @@
 #pragma once
 #include <errno.h>
 #include <os/os_sync_wait_on_address.h>
+#include <pthread.h>
+#include <pthread/qos.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "../gpu/bbmac_settings.h"
@@ -35,8 +38,8 @@
 #define BBGPU_GUEST_MAX UINT64_C(0xfc00000000)
 
 #define BBGPU_SHARED_MAGIC 0x31424742u /* "BGB1" */
-#define BBGPU_SHARED_VERSION 13u /* 6: mouse look; 7: mouse wheel; 12: native Mac Settings snapshot;
-                                   13: mouse motion totals (direct mouse camera) */
+#define BBGPU_SHARED_VERSION 14u /* 6: mouse look; 7: mouse wheel; 12: native Mac Settings snapshot;
+                                   13: mouse motion totals (direct mouse camera); 14: fault breakdown */
 #define BBGPU_CONTROL_SIZE (UINT64_C(4) << 20) /* control block and rings */
 /* Command buffer copies (game side, at submit; the host parses these): the game may rewrite its
  * command buffers once the submit returns, before the host has parsed them. */
@@ -149,7 +152,7 @@ BBGPU_STATIC_ASSERT(sizeof(BbGpuMacSetting) == 16, "native setting record ABI");
 
 typedef struct { BbGpuRecord r; uint32_t id, seq; } BbGpuIrq;
 typedef struct { BbGpuRecord r; uint64_t address, size; uint32_t read, write, seq, pad; } BbGpuProtect;
-typedef struct { BbGpuRecord r; uint64_t address; uint32_t slot, write; } BbGpuFault; /* seq: GpuIdle: SubmitDones handled */
+typedef struct { BbGpuRecord r; uint64_t address; uint32_t slot, write; uint64_t pushed_ns; /* bbgpu_now_ns() at the push */ } BbGpuFault; /* seq: GpuIdle: SubmitDones handled */
 typedef struct {
     BbGpuRecord r;
     int32_t handle, index;
@@ -236,6 +239,10 @@ typedef struct {
      * sensitivity, vertical speed and inversion applied (the direct mouse camera,
      * src/runtime_mouse_camera.c, turns the camera by the change since its last update). */
     int64_t mouse_x_q8, mouse_y_q8;
+    /* Fault breakdown (host side; docs/superpowers/specs/2026-12-07-m5-stall-optimization-design.md):
+     * summed over relayed faults, ns: push to pickup by the host's fault thread, the handler outside
+     * the protect relay (cache locks and invalidation), the protect relay round trips to the game. */
+    BBGPU_ALIGNAS(BBGPU_CACHE_LINE) uint64_t fault_pickup_ns, fault_work_ns, fault_protect_ns;
 } BbGpuShared;
 
 #define BBGPU_SUBMIT_RING_OFFSET (UINT64_C(64) << 10)
@@ -296,6 +303,42 @@ static inline int bbgpu_wait_word(uint32_t *word, uint32_t value, uint64_t timeo
 }
 static inline void bbgpu_wake_word(uint32_t *word) {
     os_sync_wake_by_address_all(word, 4, OS_SYNC_WAKE_BY_ADDRESS_SHARED); /* ENOENT without waiters */
+}
+/* bbgpu_wait_word, spinning up to spin_ns first: for a blocked thread that expects a quick answer
+ * (a fault's reply, a protect acknowledgement). Same results. */
+static inline int bbgpu_wait_word_spin(uint32_t *word, uint32_t value, uint64_t timeout_ns, uint64_t spin_ns) {
+    if (spin_ns) {
+        const uint64_t until = bbgpu_now_ns() + spin_ns;
+        do {
+            for (int i = 0; i < 64; ++i) {
+                if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != value) return 0;
+                bbgpu_cpu_relax();
+            }
+        } while (bbgpu_now_ns() < until);
+    }
+    return bbgpu_wait_word(word, value, timeout_ns);
+}
+
+/* QoS class named by an environment value: "background", "utility", "initiated" (user initiated),
+ * "interactive" (user interactive); anything else gives `fallback`. */
+static inline qos_class_t bbgpu_qos_parse(const char *value, qos_class_t fallback) {
+    if (!value) return fallback;
+    if (!strcmp(value, "background")) return QOS_CLASS_BACKGROUND;
+    if (!strcmp(value, "utility")) return QOS_CLASS_UTILITY;
+    if (!strcmp(value, "initiated")) return QOS_CLASS_USER_INITIATED;
+    if (!strcmp(value, "interactive")) return QOS_CLASS_USER_INTERACTIVE;
+    return fallback;
+}
+/* The calling thread's QoS from getenv(name), else `fallback`; QOS_CLASS_UNSPECIFIED leaves it. */
+static inline void bbgpu_qos_apply_env(const char *name, qos_class_t fallback) {
+    const qos_class_t qos = bbgpu_qos_parse(getenv(name), fallback);
+    if (qos != QOS_CLASS_UNSPECIFIED) pthread_set_qos_class_self_np(qos, 0);
+}
+/* Microseconds from getenv(name) as nanoseconds; 0 when unset or not a positive number. */
+static inline uint64_t bbgpu_env_us_ns(const char *name) {
+    const char *value = getenv(name);
+    const long us = value ? strtol(value, NULL, 10) : 0;
+    return us > 0 ? (uint64_t)us * 1000u : 0;
 }
 
 /* ---- ring ---- */
@@ -416,17 +459,24 @@ static inline int bbgpu_reply_claim(BbGpuShared *s) {
         }
     }
 }
-/* Waits for the host's answer; -1 when timeout_ns passes first (the result is then unknown). */
-static inline int bbgpu_reply_wait(BbGpuShared *s, int slot, int64_t *result, uint64_t timeout_ns) {
+/* Waits for the host's answer, spinning up to spin_ns before the first sleep; -1 when timeout_ns
+ * passes first (the result is then unknown). */
+static inline int bbgpu_reply_wait_spin(BbGpuShared *s, int slot, int64_t *result, uint64_t timeout_ns,
+                                        uint64_t spin_ns) {
     const uint64_t deadline = bbgpu_now_ns() + timeout_ns;
     while (__atomic_load_n(&s->replies[slot].state, __ATOMIC_ACQUIRE) == 1) {
         const uint64_t now = bbgpu_now_ns();
         if (now >= deadline) return -1;
-        bbgpu_wait_word(&s->replies[slot].state, 1, deadline - now < 50000000 ? deadline - now : 50000000);
+        bbgpu_wait_word_spin(&s->replies[slot].state, 1, deadline - now < 50000000 ? deadline - now : 50000000,
+                             spin_ns);
+        spin_ns = 0; /* spin once, then sleep */
     }
     *result = s->replies[slot].result;
     __atomic_fetch_and(&s->reply_slots_used, ~(1u << slot), __ATOMIC_RELEASE);
     return 0;
+}
+static inline int bbgpu_reply_wait(BbGpuShared *s, int slot, int64_t *result, uint64_t timeout_ns) {
+    return bbgpu_reply_wait_spin(s, slot, result, timeout_ns, 0);
 }
 /* Host side: answers a request. */
 static inline void bbgpu_reply_send(BbGpuShared *s, uint32_t slot, int64_t result) {

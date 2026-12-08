@@ -133,7 +133,7 @@ bool RelayFault(u64 address, bool write) {
     const auto start = std::chrono::steady_clock::now();
     const int slot = bbgpu_reply_claim(g_shared);
     const BbGpuFault fault{{BBGPU_REC_FAULT, sizeof(BbGpuFault)}, address, static_cast<u32>(slot),
-                           write ? 1u : 0u};
+                           write ? 1u : 0u, bbgpu_now_ns()};
     {
         std::scoped_lock lock{g_fault_mutex};
         while (bbgpu_ring_push(g_shared, &g_shared->faults, &fault, Second) != 0) {
