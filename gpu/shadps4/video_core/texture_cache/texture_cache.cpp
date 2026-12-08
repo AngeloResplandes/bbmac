@@ -1291,6 +1291,7 @@ void TextureCache::GarbageCollectImages() {
             // had mapped there since (0x28ce9b5).
             DownloadImageMemory(image_id, true);
             ++gc_downloads;
+            BbStats::gc_writebacks.fetch_add(1, std::memory_order_relaxed);
             ++sync_downloads_this_pass;
         }
         --num_deletions;

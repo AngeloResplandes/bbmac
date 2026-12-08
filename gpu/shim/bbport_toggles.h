@@ -160,6 +160,8 @@ inline std::atomic<std::uint64_t> sync_recording_ns{0}, host_copies_wait_ns{0}, 
     copy_threads_wait_ns{0}, host_copy_waits{0};
 /// The texture cache collector: the usage it compares, the mark it starts at, images it freed.
 inline std::atomic<std::uint64_t> gc_used_bytes{0}, gc_trigger_bytes{0}, gc_freed_images{0};
+/// Images the collector copied back to guest memory before freeing them (GPU-written ones).
+inline std::atomic<std::uint64_t> gc_writebacks{0};
 /// Metal: MTLDevice.currentAllocatedSize and the resident guest buffers it includes (the GC
 /// compares the difference).
 inline std::atomic<std::uint64_t> gc_allocated_bytes{0}, gc_resident_bytes{0};

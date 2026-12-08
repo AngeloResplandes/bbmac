@@ -20,6 +20,8 @@
 #include "common/assert.h"
 #include "bbport_arena_runs.h"
 #include "bbport_toggles.h"
+#include "bbport_split.h"
+#include "host/bbgpu_memory.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
 #include "common/thread.h"
@@ -922,6 +924,33 @@ void VideoOutDriver::Flip(const Request& req) {
                             static_cast<unsigned long long>(
                                 presenter ? presenter->GetDevice().ErrorCount() : 0));
                 BbArenaRuns::PrintStats();
+            }
+            // bbport: the Mac's memory and both processes' (host/bbgpu_memory.h): paging is what
+            // slowed the 16 GB M5 (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md).
+            // GPU host only: it reads the game's footprint by pid and walks its own guest view.
+            if (BbSplit::Host()) {
+                static BbMemSample previous{};
+                static bool have_previous = false;
+                static auto previous_time = std::chrono::steady_clock::now();
+                static u64 previous_freed = 0;
+                const BbGpuShared* shared = BbSplit::Shared();
+                const auto started = std::chrono::steady_clock::now();
+                BbMemSample sample{};
+                bbgpu_mem_sample(&sample, shared ? shared->game_pid : 0, BBGPU_GUEST_MIN,
+                                 BBGPU_GUEST_MAX);
+                const auto sampled = std::chrono::steady_clock::now();
+                const u64 freed = BbStats::gc_freed_images.load();
+                char line[512];
+                bbgpu_mem_format(line, sizeof line, &sample, have_previous ? &previous : nullptr,
+                                 std::chrono::duration<double>(sampled - previous_time).count(),
+                                 BbStats::gc_used_bytes.load(), BbStats::gc_resident_bytes.load(),
+                                 freed - previous_freed, BbStats::gc_writebacks.exchange(0));
+                std::printf("%s; sampled in %.1f ms\n", line,
+                            std::chrono::duration<double, std::milli>(sampled - started).count());
+                previous = sample;
+                have_previous = true;
+                previous_time = sampled;
+                previous_freed = freed;
             }
             // bbport: lazy texture usages (VideoCore::Image::allowed_shader_write).
             if (const u64 upgrades = BbStats::texture_upgrades.exchange(0)) {
