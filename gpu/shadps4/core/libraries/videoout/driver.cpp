@@ -22,6 +22,8 @@
 #include "bbport_toggles.h"
 #include "bbport_split.h"
 #include "host/bbgpu_memory.h"
+#include <dispatch/dispatch.h>
+#include <memory>
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
 #include "common/thread.h"
@@ -928,29 +930,47 @@ void VideoOutDriver::Flip(const Request& req) {
             // bbport: the Mac's memory and both processes' (host/bbgpu_memory.h): paging is what
             // slowed the 16 GB M5 (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md).
             // GPU host only: it reads the game's footprint by pid and walks its own guest view.
+            // The guest walk takes ~15 ms on the 16 GB M5, too long for the Frame stats thread:
+            // sample on a serial background queue (the line still follows its window's stats).
             if (BbSplit::Host()) {
-                static BbMemSample previous{};
-                static bool have_previous = false;
-                static auto previous_time = std::chrono::steady_clock::now();
-                static u64 previous_freed = 0;
+                struct MemRequest {
+                    int game_pid;
+                    u64 used, resident, freed, writebacks;
+                };
+                static dispatch_queue_t queue = dispatch_queue_create(
+                    "bb.memory-line",
+                    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                            QOS_CLASS_UTILITY, 0));
                 const BbGpuShared* shared = BbSplit::Shared();
-                const auto started = std::chrono::steady_clock::now();
-                BbMemSample sample{};
-                bbgpu_mem_sample(&sample, shared ? shared->game_pid : 0, BBGPU_GUEST_MIN,
-                                 BBGPU_GUEST_MAX);
-                const auto sampled = std::chrono::steady_clock::now();
-                const u64 freed = BbStats::gc_freed_images.load();
-                char line[512];
-                bbgpu_mem_format(line, sizeof line, &sample, have_previous ? &previous : nullptr,
-                                 std::chrono::duration<double>(sampled - previous_time).count(),
-                                 BbStats::gc_used_bytes.load(), BbStats::gc_resident_bytes.load(),
-                                 freed - previous_freed, BbStats::gc_writebacks.exchange(0));
-                std::printf("%s; sampled in %.1f ms\n", line,
-                            std::chrono::duration<double, std::milli>(sampled - started).count());
-                previous = sample;
-                have_previous = true;
-                previous_time = sampled;
-                previous_freed = freed;
+                auto* request = new MemRequest{shared ? shared->game_pid : 0,
+                                               BbStats::gc_used_bytes.load(),
+                                               BbStats::gc_resident_bytes.load(),
+                                               BbStats::gc_freed_images.load(),
+                                               BbStats::gc_writebacks.exchange(0)};
+                dispatch_async_f(queue, request, [](void* context) {
+                    std::unique_ptr<MemRequest> req(static_cast<MemRequest*>(context));
+                    static BbMemSample previous{};
+                    static bool have_previous = false;
+                    static auto previous_time = std::chrono::steady_clock::now();
+                    static u64 previous_freed = 0;
+                    const auto started = std::chrono::steady_clock::now();
+                    BbMemSample sample{};
+                    bbgpu_mem_sample(&sample, req->game_pid, BBGPU_GUEST_MIN, BBGPU_GUEST_MAX);
+                    const auto sampled = std::chrono::steady_clock::now();
+                    char line[512];
+                    bbgpu_mem_format(line, sizeof line, &sample,
+                                     have_previous ? &previous : nullptr,
+                                     std::chrono::duration<double>(sampled - previous_time).count(),
+                                     req->used, req->resident, req->freed - previous_freed,
+                                     req->writebacks);
+                    std::printf("%s; sampled in %.1f ms\n", line,
+                                std::chrono::duration<double, std::milli>(sampled - started)
+                                    .count());
+                    previous = sample;
+                    have_previous = true;
+                    previous_time = sampled;
+                    previous_freed = req->freed;
+                });
             }
             // bbport: lazy texture usages (VideoCore::Image::allowed_shader_write).
             if (const u64 upgrades = BbStats::texture_upgrades.exchange(0)) {
