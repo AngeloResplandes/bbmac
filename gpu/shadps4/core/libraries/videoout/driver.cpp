@@ -346,7 +346,7 @@ struct FrameTrace {
     // What the GPU process did between the previous flip and this one.
     double gpu_cpu_ms, rec_busy_ms, rec_idle_ms, ahead_ms, drain_ms, host_copies_ms,
         compile_wait_ms, game_fault_ms, game_main_cpu_ms, game_flip_cpu_ms, game_cpu_ms,
-        game_busiest_ms;
+        game_busiest_ms, fault_pickup_ms, fault_work_ms, fault_protect_ms;
     char game_busiest[32];
     u64 preempted, draws, compiles, gpu_done, game_faults;
     // Cumulative at the flip, for the benchmark's per-frame deltas.
@@ -357,7 +357,7 @@ struct FrameTrace {
 struct SpikeCounters {
     enum : u32 { GpuCpu, Preempted, Draws, RecBusy, RecIdle, Ahead, Drain, HostCopies,
                  CompileWait, Compiles, GpuDone, GameFaults, GameFaultNs, GameMainCpu,
-                 GameFlipCpu, Count };
+                 GameFlipCpu, FaultPickup, FaultWork, FaultProtect, Count };
     u64 last[Count]{};
     static void Read(u64* v) {
         v[GpuCpu] = BbStats::gpu_user_us.load() + BbStats::gpu_sys_us.load();
@@ -376,6 +376,9 @@ struct SpikeCounters {
         v[GameFaultNs] = shared ? __atomic_load_n(&shared->game_fault_ns, __ATOMIC_RELAXED) : 0;
         v[GameMainCpu] = shared ? __atomic_load_n(&shared->game_main_cpu_ns, __ATOMIC_RELAXED) : 0;
         v[GameFlipCpu] = shared ? __atomic_load_n(&shared->game_flip_cpu_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultPickup] = shared ? __atomic_load_n(&shared->fault_pickup_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultWork] = shared ? __atomic_load_n(&shared->fault_work_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultProtect] = shared ? __atomic_load_n(&shared->fault_protect_ns, __ATOMIC_RELAXED) : 0;
     }
     void Fill(FrameTrace& t) {
         u64 now[Count];
@@ -400,6 +403,9 @@ struct SpikeCounters {
         t.game_fault_ms = d[GameFaultNs] / 1e6;
         t.game_main_cpu_ms = d[GameMainCpu] / 1e6;
         t.game_flip_cpu_ms = d[GameFlipCpu] / 1e6;
+        t.fault_pickup_ms = d[FaultPickup] / 1e6;
+        t.fault_work_ms = d[FaultWork] / 1e6;
+        t.fault_protect_ms = d[FaultProtect] / 1e6;
         // Per-frame values from the game's last flip submit (not counters).
         BbGpuShared* shared = BbSplit::Host() ? BbSplit::Shared() : nullptr;
         t.game_cpu_ms = shared ? __atomic_load_n(&shared->game_frame_cpu_ns, __ATOMIC_ACQUIRE) / 1e6 : 0;
@@ -579,7 +585,7 @@ private:
                 "vkQueuePresent %.1f), presented->display %.1f | GPU thread on CPU %.1f ms, %llu "
                 "preempted, %llu draws; recording busy %.1f idle %.1f, frames-ahead wait %.1f, "
                 "recorder waits %.1f, host copies %.1f; %llu GPU frames done; %llu compiles "
-                "(%.1f ms waited) | game: %llu GPU page faults, %.1f ms waited; on CPU: main "
+                "(%.1f ms waited) | game: %llu GPU page faults, %.1f ms waited (host pickup %.1f, locks+work %.1f, protect relay %.1f); on CPU: main "
                 "thread %.1f ms, flip thread %.1f ms, all threads %.1f ms, busiest %s %.1f ms\n",
                 t.id, t.id - prev.id, prev.id, game, mark(late_game), flip, mark(late_flip),
                 present, mark(late_present), display, mark(late_display),
@@ -594,7 +600,7 @@ private:
                 t.ahead_ms, t.drain_ms, t.host_copies_ms,
                 static_cast<unsigned long long>(t.gpu_done),
                 static_cast<unsigned long long>(t.compiles), t.compile_wait_ms,
-                static_cast<unsigned long long>(t.game_faults), t.game_fault_ms,
+                static_cast<unsigned long long>(t.game_faults), t.game_fault_ms, t.fault_pickup_ms, t.fault_work_ms, t.fault_protect_ms,
                 t.game_main_cpu_ms, t.game_flip_cpu_ms, t.game_cpu_ms, t.game_busiest,
                 t.game_busiest_ms);
         }

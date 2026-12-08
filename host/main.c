@@ -181,6 +181,7 @@ static void *ring_thread(void *unused) {
  * The renderer handles them as in one process (mark the range CPU-dirty or download GPU data,
  * then unprotect through the protect relay) and answers; the game then retries the access. Its
  * own thread: a fault must never wait behind GPU work on the submit ring. */
+extern __thread uint64_t bbgpu_fault_protect_ns; /* host_runtime.c */
 static void *fault_thread(void *unused) {
     (void)unused;
     BbGpuShared *s = g_shared;
@@ -189,7 +190,15 @@ static void *fault_thread(void *unused) {
         if (!r) continue;
         const BbGpuFault fault = *(const BbGpuFault *)r;
         bbgpu_ring_pop(&s->faults, r);
+        const uint64_t picked = bbgpu_now_ns();
+        bbgpu_fault_protect_ns = 0;
         const int handled = __atomic_load_n(&started, __ATOMIC_ACQUIRE) ? bbgpu_host_fault(fault.address, (int)fault.write) : 0;
+        const uint64_t spent = bbgpu_now_ns() - picked;
+        const uint64_t protect = bbgpu_fault_protect_ns < spent ? bbgpu_fault_protect_ns : spent;
+        if (fault.pushed_ns && picked > fault.pushed_ns)
+            __atomic_add_fetch(&s->fault_pickup_ns, picked - fault.pushed_ns, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&s->fault_protect_ns, protect, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&s->fault_work_ns, spent - protect, __ATOMIC_RELAXED);
         bbgpu_reply_send(s, fault.slot, handled);
     }
     return NULL;

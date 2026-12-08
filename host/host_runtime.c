@@ -283,7 +283,11 @@ static void game_alive_or_exit(void) {
         _exit(0);
     }
 }
+/* Protect relay time on the calling thread (ns, added up): main.c's fault thread zeroes it before
+ * each fault and reads it after (the fault breakdown). */
+__thread uint64_t bbgpu_fault_protect_ns;
 void runtime_memory_gpu_protect(uintptr_t address, uint64_t size, int read, int write) {
+    const uint64_t start = bbgpu_now_ns();
     pthread_mutex_lock(&protect_lock);
     const uint32_t seq = ++protect_seq;
     const BbGpuProtect record = {{BBGPU_REC_PROTECT, sizeof record}, address, size, (uint32_t)read, (uint32_t)write, seq, 0};
@@ -291,9 +295,10 @@ void runtime_memory_gpu_protect(uintptr_t address, uint64_t size, int read, int 
     pthread_mutex_unlock(&protect_lock);
     for (;;) {
         const uint32_t done = __atomic_load_n(&g_shared->protect_done, __ATOMIC_ACQUIRE);
-        if ((int32_t)(done - seq) >= 0) return;
+        if ((int32_t)(done - seq) >= 0) break;
         if (bbgpu_wait_word(&g_shared->protect_done, done, UINT64_C(1000000000))) game_alive_or_exit();
     }
+    bbgpu_fault_protect_ns += bbgpu_now_ns() - start;
 }
 
 /* Timebase: the runtime's process clock (CLOCK_MONOTONIC is system-wide) and guest TSC rate. */
