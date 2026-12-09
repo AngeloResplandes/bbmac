@@ -1124,7 +1124,9 @@ void TextureCache::GarbageCollectImages() {
         // creation, which kept a 16 GB Mac above the trigger and evicted textures for nothing.
         // The budget below leaves them out instead.
         const u64 allocated = device.AllocatedSize();
-        const u64 resident = device.ResidentBytes();
+        // Buffers kept out of the residency set (BB_ARENA_RESIDENT=0) still count here.
+        const u64 resident = device.ResidentBytes() +
+                             BbStats::nonresident_guest_bytes.load(std::memory_order_relaxed);
         total_used_memory = allocated > resident ? allocated - resident : 0;
         BbStats::gc_allocated_bytes.store(allocated, std::memory_order_relaxed);
         BbStats::gc_resident_bytes.store(resident, std::memory_order_relaxed);

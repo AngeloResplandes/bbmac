@@ -311,7 +311,7 @@ const Buffer* BufferCache::SetUpChunk(VAddr start, u64 bytes, const std::string&
                "Guest memory buffer {:#x}+{:#x} overlaps another", start, bytes);
     runtime.RegisterHoistTarget(buffer, bytes + guard);
     // Shaders reach guest memory by address (page table): resident, and declared on every encoder
-    // (the declaration survives Submit). BB_ARENA_DECLARE=0 leaves the declaration out (an A/B
+    // (the declaration survives Submit), except with BB_ARENA_RESIDENT=0 (span/runs, below). BB_ARENA_DECLARE=0 leaves the declaration out (an A/B
     // of its CPU cost per encoder; residency alone may be enough without direct memory access).
     // BB_ARENA_RESIDENT=0 (plan 2026-12-08-8gb-mac-memory, Task 7): span/runs buffers stay out of
     // the residency set (it wires them for good) when no shader reads guest memory by address;
@@ -329,6 +329,8 @@ const Buffer* BufferCache::SetUpChunk(VAddr start, u64 bytes, const std::string&
     const bool keep_resident = resident || layout == Layout::Legacy || bda_pagetable_buffer;
     if (keep_resident) {
         device.MakeResident(buffer->Handle());
+    } else {
+        BbStats::nonresident_guest_bytes.fetch_add(bytes + guard, std::memory_order_relaxed);
     }
     static const bool declare = [] {
         const char* env = std::getenv("BB_ARENA_DECLARE");

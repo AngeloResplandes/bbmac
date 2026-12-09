@@ -169,6 +169,10 @@ inline std::atomic<std::uint64_t> gc_allocated_bytes{0}, gc_resident_bytes{0};
 /// access tables with BB_DIRECT_MEMORY_ACCESS=1) and those the previous layout created (the
 /// arena and both tables, always): the texture budget's reference (GarbageCollectImages).
 inline std::atomic<std::uint64_t> layout_resident_bytes{0}, legacy_resident_bytes{0};
+/// bbport: guest memory buffers kept out of the residency set (BB_ARENA_RESIDENT=0): the
+/// texture budget counts them as resident buffers all the same, so the switch changes
+/// residency only (GarbageCollectImages).
+inline std::atomic<std::uint64_t> nonresident_guest_bytes{0};
 /// Copies for Metal's 32-bit index and indirect offsets (ranges ending past 4 GiB into the
 /// arena): from guest memory (CPU-owned data) and in command order (GPU-written data); indirect
 /// draws with a GPU count there (their records are read at any offset, not copied); page table

@@ -213,6 +213,10 @@ int main(int argc, char** argv) {
     cache.ReadMemory(CpuOnly, 8, false, true);
     Check(BbStats::uncovered_readbacks.load() == 1, "a read-back there is declined");
     Check(cache.GetChunks().size() == 2, "two buffers in all");
+    const char* resident_env = std::getenv("BB_ARENA_RESIDENT");
+    const bool out_of_set = resident_env && resident_env[0] == '0';
+    Check(BbStats::nonresident_guest_bytes.load() == (out_of_set ? 2 * (MappedSize + (1u << 20)) : 0),
+          "buffers kept out of the residency set are counted for the texture budget");
     if (mode == "8gb") {
         Check(BbStats::legacy_resident_bytes.load() == BbStats::layout_resident_bytes.load() &&
                   BbStats::layout_resident_bytes.load() == 2 * (MappedSize + (1u << 20)),
