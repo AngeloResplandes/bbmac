@@ -16,6 +16,7 @@
 #        out/perf/data-check-route/user/cache. `rm -rf out/perf/gpu-cache` gives a cold start.
 # Caller's job: leave about 90 s between passes (thermal cool-down) and keep the Mac free.
 # Exit status is the run's (the stall report is always printed).
+# PRESET=N (environment): upscaler preset written to the ini (default 3, Performance).
 # BALLAST_GB=N (environment, not an argument): out/mem_ballast holds N GB beside the game for the
 #        whole pass, a reproducible stand-in for a browser
 #        (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md). Build it with build_macos.sh.
@@ -71,7 +72,7 @@ cat > "$P/$name.ini" <<EOT
 output_res=1920x1080
 standard_output_res=1920x1080
 upscaler=metalfx
-preset=3
+preset=${PRESET:-3}
 sharpen=1
 fps_cap=$cap
 game_timing=$timing

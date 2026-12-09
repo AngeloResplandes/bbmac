@@ -3211,3 +3211,41 @@ pass: 45 s after start to 10 s before the end.
   a lower render size can give the CPU about 1 W at most.
 - Next: measure in the hot steady state (a long soak, not cold passes) and test what lowers the
   clock while cool: macOS Low Power Mode, and a lower QoS for game threads (`BB_GAME_QOS`).
+
+### Hot steady state and Low Power Mode (2026-12-08, passes pow2-*, pow3-*)
+
+Same powermetrics recording. Block 1 (`out/perf/pow2.sh`): 3 discarded warm-up route passes,
+then 7 interleaved passes 30 s apart so the Air stays hot. Block 2 (`out/perf/pow3.sh`): the user
+turned on Low Power Mode (`pmset -g`: `lowpowermode 1`) right after block 1, 2 passes.
+`tools/m5_pass.sh` now takes `PRESET=N` for the ini's preset (the env override does not reach the
+scene size).
+
+| pass | CPU W | GPU W | S-cluster MHz | GPU MHz | thermal | FPS median | windows < 57 | us/draw | gpu_ms | game_cpu_ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| warm-1 | 9.45 | 2.44 | 3228 | 750 | N/M/H 7/4/12 | 59.8 | 3 | 6.79 | | |
+| warm-2 | 3.58 | 1.99 | 1624 | 782 | H 25 | 56.0 | 18 | 9.56 | | |
+| warm-3 | 3.23 | 1.75 | 1542 | 737 | M/H 2/24 | 52.0 | 24 | 9.80 | | |
+| ref-1 | 3.07 | 1.73 | 1492 | 736 | M/H 3/24 | 51.8 | 24 | 9.94 | 15.39 | 38.25 |
+| rqos-1 (`BB_RENDER_QOS=utility`) | 3.06 | 1.57 | 1528 | 721 | M/H 3/28 | 43.4 | 30 | 10.23 | | |
+| pre4-1 (preset 4, scene 640x360) | 3.48 | 1.23 | 1612 | 587 | M/H 3/23 | 51.0 | 24 | 9.83 | 15.45 | 40.47 |
+| ref-2 | 2.69 | 1.80 | 1410 | 774 | M/H 3/22 | 54.0 | 24 | 10.62 | 14.39 | 32.04 |
+| pre4-2 | 3.28 | 1.22 | 1556 | 583 | M/H 3/21 | 55.8 | 18 | 10.06 | 14.40 | 33.29 |
+| rqos-2 | 2.82 | 1.66 | 1453 | 758 | M/H 3/25 | 48.8 | 28 | 10.64 | | |
+| ref-3 | 2.68 | 1.80 | 1410 | 775 | M/H 3/23 | 53.3 | 24 | 10.63 | 14.53 | 33.24 |
+| lpm-1 (Low Power Mode) | 1.54 | 1.70 | 1310 | 843 | N 32 | 46.1 | 37 | 10.90 | 15.00 | 31.37 |
+| lpm-2 | 1.55 | 1.69 | 1309 | 831 | N 32 | 46.2 | 38 | 10.95 | 14.85 | 31.67 |
+
+- **This is the state players live in.** After about 10 minutes of play the Air holds the whole
+  package to about 4.5 W (14.5 W cool), the P-cores near 1.4 GHz, and the route runs at a median
+  of 52-54 FPS with 24 of about 30 windows under 57: what the user reports from real sessions.
+  Cold passes overstate the Air by about 6 FPS.
+- **Lower QoS for the render threads hurts:** 43.4 and 48.8. Rejected.
+- **Preset 4 is a small, inconsistent gain:** the GPU gives up about 0.55 W, the CPU takes it
+  (S-cluster +100-150 MHz), FPS 51.0 and 55.8 against refs of 51.8-54.0. `gpu_ms` does not drop
+  (14.4-15.5 ms either way), so a smaller scene is not where the GPU time goes.
+- **Low Power Mode keeps the Air cool but is slower:** always Nominal at 3.2 W, P-cores capped at
+  1.3 GHz, median 46. It removes the heat, not the shortfall.
+- So the Air's sustained budget runs this route at about 53 FPS. Holding 60 there needs roughly
+  12% fewer CPU cycles on the critical path per frame (CPU time per draw rose from 5.5 to
+  10.6 us with the clock), or that much less power spent off the critical path. Power levers
+  that only move watts (spin, QoS, scene size, Low Power Mode) don't get there.
