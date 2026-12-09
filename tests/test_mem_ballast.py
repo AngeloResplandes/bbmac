@@ -58,12 +58,31 @@ class MemBallast(unittest.TestCase):
             if alive(pid):
                 os.kill(pid, signal.SIGKILL)
 
+    def test_lock_wires_its_pages(self):
+        p = subprocess.Popen([str(BALLAST), '--lock', '0.25'], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(p.stdout.readline(), f'ready {256 * MiB} locked\n')
+            self.assertGreater(rss_bytes(p.pid), 200 * MiB)
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(timeout=5), 0)
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+    def test_rejects_bad_lock_arguments(self):
+        for args in (['--lock'], ['--lock', '0'], ['--lock', '1', '2'], ['--lok', '1']):
+            with self.subTest(args=args):
+                r = subprocess.run([str(BALLAST), *args], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn('usage: mem_ballast [--lock] <GB>', r.stderr)
+
     def test_rejects_bad_sizes(self):
         for args in ([], ['0'], ['-1'], ['abc'], ['65'], ['1', '2']):
             with self.subTest(args=args):
                 r = subprocess.run([str(BALLAST), *args], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 2)
-                self.assertIn('usage: mem_ballast', r.stderr)
+                self.assertIn('usage: mem_ballast [--lock] <GB>', r.stderr)
 
 
 class M5PassBallast(unittest.TestCase):
