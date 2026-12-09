@@ -313,7 +313,23 @@ const Buffer* BufferCache::SetUpChunk(VAddr start, u64 bytes, const std::string&
     // Shaders reach guest memory by address (page table): resident, and declared on every encoder
     // (the declaration survives Submit). BB_ARENA_DECLARE=0 leaves the declaration out (an A/B
     // of its CPU cost per encoder; residency alone may be enough without direct memory access).
-    device.MakeResident(buffer->Handle());
+    // BB_ARENA_RESIDENT=0 (plan 2026-12-08-8gb-mac-memory, Task 7): span/runs buffers stay out of
+    // the residency set (it wires them for good) when no shader reads guest memory by address;
+    // Metal makes a buffer resident while a command buffer binds it. A spike: GPU page faults
+    // here step the layout back (MonitorLayout).
+    static const bool resident = [] {
+        const char* env = std::getenv("BB_ARENA_RESIDENT");
+        const bool on = !env || env[0] != '0';
+        if (!on) {
+            std::printf("GPU arena: guest memory buffers outside the residency set "
+                        "(BB_ARENA_RESIDENT=0)\n");
+        }
+        return on;
+    }();
+    const bool keep_resident = resident || layout == Layout::Legacy || bda_pagetable_buffer;
+    if (keep_resident) {
+        device.MakeResident(buffer->Handle());
+    }
     static const bool declare = [] {
         const char* env = std::getenv("BB_ARENA_DECLARE");
         const bool on = !env || env[0] != '0';
@@ -322,7 +338,7 @@ const Buffer* BufferCache::SetUpChunk(VAddr start, u64 bytes, const std::string&
         }
         return on;
     }();
-    if (declare) {
+    if (declare && keep_resident) {
         scheduler.Record(
             [handle = buffer->Handle()](Metal::Encoder& e) { e.DeclareIndirect(handle); });
     }
