@@ -3312,3 +3312,38 @@ failed them anyway (17.5 median, swap 5.1 GB, decompression peak 3362 MB/s). The
 passes (ref720-2, s8-base-2) were not run. Open question for the debugging: whether the GPU stall
 is the 5461 MB Metal wired limit plus 8 GiB ballast starving the GPU (swap-bound, not a hang),
 or a fault in the 4 GiB-buffer runs path.
+
+## 2026-12-08: guest buffers outside the residency set on the simulated 8 GB Mac (plan 2026-12-08-8gb-mac-memory, Task 7)
+
+Method as in the Task 4 section: `tools/m5_pass.sh` on the M5 Air (16 GB), recorded route, 720p output,
+preset 3, 60 cap, scratch data folder; `SMALL_MAC=8` locks hw.memsize minus 8 GiB, Metal wired limit
+5461 MB, 4 GiB Metal buffers, an 8 GB Mac's texture marks. Build at 1071eeb. Variants:
+`s8-nores` adds `BB_ARENA_RESIDENT=0` (span/runs guest memory buffers not added to Metal's residency
+set nor declared; the texture budget still counts them, 1071eeb); `s8-nores512` adds
+`BB_MAX_BUFFER_MIB=512` on top (10 buffers of at most 448 MiB + 64 MiB guard instead of one of
+3325 MiB), so that only the pieces a command buffer binds would be wired.
+
+| pass | outcome | FPS median | lowest | windows < 57 | windows < 50 | swap peak | decompr. peak | images peak | buffers | host peak | wired peak |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ref720-2 | done | 59.9 | 51.7 | 5 | 0 | 1.3 GB | 124 MB/s | 1.65 GB | 3.45 GB | | 6.92 GB |
+| s8-nores-1 | done, 104 windows | 14.7 | 0.6 | 104 | 102 | 6.5 GB | 5322 MB/s | 1.67 GB | 3.45 GB | 3.9 GB | 14.42 GB |
+| s8-nores512-1 | failed: over 10 minutes, 118 windows | 2.8 | 0.7 | 117 | 116 | 6.1 GB | 3985 MB/s | 1.76 GB | 3.88 GB | 3.8 GB | 14.51 GB |
+
+- Neither variant logged `Crash:`, `STOP:`, GPU page faults or a layout fallback: Metal keeps
+  buffers bound on an encoder resident for that command buffer, as the review of the switch expected.
+- Neither lowered the wired peak. Minus the 8 GiB ballast, the simulated passes wire about 6.4-6.5 GB
+  (s8-base-1 reached 5.8 GB before its watchdog stop after 4 windows). Taking the buffers out of the
+  residency set does not help because the game binds the large run every frame, so Metal wires it
+  for every command buffer anyway; 512 MiB pieces do not help either (the frame touches most of them,
+  and each seam adds 64 MiB of guard: buffers 3.45 -> 3.88 GB) and were the slowest pass.
+- All simulated passes were swap-bound from the first window: game and GPU host 0.0-0.1 GB resident,
+  swap 2.4 GB at the first window and 6+ GB later, 3-5 GB/s decompression; spikes are game-side
+  faults and area loads (58%/24% and 43%/54% of spikes), not `gpu_ahead`.
+- Keep rule (Step 3): no fallback, no crash, `Benchmark: done`, wired peak below s8-base's, FPS median
+  not lower. `s8-nores` meets the first three but not the wired peak or FPS (14.7 vs 17.5 in
+  s8-base-1); `s8-nores512` meets none of the last three. s8-base-5, s8-nores-2 and s8-nores512-2
+  were not run: one pass each was decisive.
+
+The working set on an 8 GB Mac is the problem, not where it is wired: game about 3.1 GB, GPU host
+about 3.8 GB (guest memory buffers 3.45 GB shared with the game, images 1.6 GB, malloc 0.9 GB), on
+top of macOS. The switch stays off by default (Step 4b).
