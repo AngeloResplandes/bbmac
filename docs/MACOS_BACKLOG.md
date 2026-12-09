@@ -89,6 +89,13 @@ Each item: what was done for now, what the refinement is, and where it lives.
   a larger Mac as for #69: `iogpu.wired_limit_mb` ~5300, a helper locking the rest,
   `BB_MAX_BUFFER_GIB=4`, 540p → 1080p; tell 8 GB players what to expect only once it holds 30+
   FPS without swapping.
+  *2026-12-08, simulated (`tools/m5_pass.sh` with `SMALL_MAC=8`, 720p):* swap-bound from the first
+  window (median 17.5 then a GPU watchdog stop; 14.7 with `BB_ARENA_RESIDENT=0`; 2.8 with that and
+  512 MiB buffers). Where the guest buffers are wired is not the lever: the game binds them every
+  frame. The working set is (game ~3.1 GB, GPU host ~3.8 GB with 3.45 GB of guest buffers shared
+  with the game, images 1.6 GB). `BB_ARENA_RESIDENT=0` is kept as a switch, off. Real fixes would
+  shrink the working set: images below 1 GB, fewer guest pages mapped for the GPU, or the host
+  reading guest memory without a second resident copy of anything.
 - **`tests/test_run_settings.py` fails on master, and no build script runs it (2026-10-26, found
   by evill33t on #90).** `test_outputs_other_than_1080p_patch_the_render_size_and_restarts_recompute_it`: the third restart
   (back to 1080p) expects `BB_RENDER_RES` 640x360 and gets none. Run it with
