@@ -23,7 +23,7 @@ struct ReleaseUpdate: Equatable {
 /// Update checks against the repository's GitHub releases (launcher/App/Updater.swift does the
 /// network and the install).
 enum Updates {
-    static let repository = "AngeloResplandes/bloodborne_mac_port"
+    static let repository = "AngeloResplandes/bbmac"
     static let bundleIdentifier = "io.github.wooloomooloo2.bloodborne-mac-port"
     /// The beta app (package_app.sh for -beta versions): its own identity, so it sits next to the
     /// regular app.

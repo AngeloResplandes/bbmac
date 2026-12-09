@@ -32,7 +32,7 @@ struct SystemInfo: Equatable {
 /// paste into a GitHub issue. The game writes one "Crash:" line on every fatal path (bb-probe,
 /// bbgpu-host, the GPU watchdogs); older paths end with "STOP:" or "ERROR:".
 struct CrashReport: Equatable {
-    static let newIssue = URL(string: "https://github.com/AngeloResplandes/bloodborne_mac_port/issues/new")!
+    static let newIssue = URL(string: "https://github.com/AngeloResplandes/bbmac/issues/new")!
     static let contextLines = 40
     static let maxLineLength = 300
 

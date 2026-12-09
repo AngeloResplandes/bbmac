@@ -397,7 +397,7 @@ do {
     check(CrashReport.redact("/Users/someone/x and /Users/hunter/y", home: home) == "~/x and ~/y", "other user folders redacted")
 
     let query = URLComponents(url: crash.issueURL, resolvingAgainstBaseURL: false)!.queryItems ?? []
-    check(crash.issueURL.absoluteString.hasPrefix("https://github.com/AngeloResplandes/bloodborne_mac_port/issues/new?"), "issue link")
+    check(crash.issueURL.absoluteString.hasPrefix("https://github.com/AngeloResplandes/bbmac/issues/new?"), "issue link")
     check(query.first { $0.name == "title" }?.value == "Crash: the GPU process crashed (signal 11 in Foo)", "issue title")
     check(query.first { $0.name == "body" }?.value?.contains("Apple M4 Max") == true, "issue body has the Mac")
 }
