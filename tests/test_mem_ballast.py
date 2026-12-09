@@ -94,6 +94,31 @@ class M5PassBallast(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
         self.assertIn("bad BALLAST_GB '1.5x' (a number of GB)", r.stderr)
 
+    def run_pass(self, **extra):
+        env = dict(os.environ, **extra)
+        env.pop('BB_GAME_DIR', None)
+        return subprocess.run(['/bin/bash', str(ROOT / 'tools' / 'm5_pass.sh'), 'x', 'route'],
+                              capture_output=True, text=True, env=env)
+
+    def test_rejects_an_unsupported_small_mac(self):
+        r = self.run_pass(SMALL_MAC='4')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("bad SMALL_MAC '4' (only 8 is supported)", r.stderr)
+
+    def test_rejects_a_bad_output(self):
+        r = self.run_pass(OUTPUT='720p')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("bad OUTPUT '720p' (WIDTHxHEIGHT)", r.stderr)
+
+    def test_small_mac_needs_the_wired_limit(self):
+        limit = subprocess.run(['sysctl', '-n', 'iogpu.wired_limit_mb'], capture_output=True,
+                               text=True).stdout.strip()
+        if limit == '5461':
+            self.skipTest('the wired limit is already set for the simulation')
+        r = self.run_pass(SMALL_MAC='8')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('sudo sysctl iogpu.wired_limit_mb=5461', r.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -20,6 +20,12 @@
 # BALLAST_GB=N (environment, not an argument): out/mem_ballast holds N GB beside the game for the
 #        whole pass, a reproducible stand-in for a browser
 #        (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md). Build it with build_macos.sh.
+# SMALL_MAC=8 (environment): an 8 GB Mac on a larger one (docs/superpowers/plans/2026-12-08-8gb-mac-memory.md):
+#        out/mem_ballast --lock holds hw.memsize - 8 GiB wired, the game gets 4 GiB Metal buffers
+#        (BB_MAX_BUFFER_GIB=4) and an 8 GB Mac's texture marks (BB_GC_BUDGET_MB=5461). Needs
+#        `sudo sysctl iogpu.wired_limit_mb=5461` first (=0 restores it; a reboot does too).
+# OUTPUT=WxH (environment): output resolution written to the ini (default 1920x1080).
+# Every pass samples the Mac's wired memory (vm_stat) every 5 s into out/perf/<name>.wired.
 # Profile: 1920x1080, MetalFX Performance. Extra VAR=value pairs go to the game (A/B switches).
 # Writes out/perf/<name>.{ini,log,csv} and prints the stall report. Uses only a scratch data
 # folder (out/perf/data-<name>), never ~/Library/Application Support/Bloodborne.
@@ -43,6 +49,28 @@ ballast=${BALLAST_GB:-0}
 if [[ ! $ballast =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
     echo "bad BALLAST_GB '$ballast' (a number of GB)" >&2
     exit 2
+fi
+small=${SMALL_MAC:-}
+if [[ -n $small && $small != 8 ]]; then
+    echo "bad SMALL_MAC '$small' (only 8 is supported)" >&2
+    exit 2
+fi
+output=${OUTPUT:-1920x1080}
+if [[ ! $output =~ ^[0-9]+x[0-9]+$ ]]; then
+    echo "bad OUTPUT '$output' (WIDTHxHEIGHT)" >&2
+    exit 2
+fi
+small_wired_mb=5461
+lock_gb=0
+small_env=()
+if [[ -n $small ]]; then
+    have=$(sysctl -n iogpu.wired_limit_mb)
+    if [[ $have != "$small_wired_mb" ]]; then
+        echo "SMALL_MAC=8 needs an 8 GB Mac's Metal wired limit: sudo sysctl iogpu.wired_limit_mb=$small_wired_mb (now $have; =0 restores it)" >&2
+        exit 2
+    fi
+    lock_gb=$(( ($(sysctl -n hw.memsize) >> 30) - 8 ))
+    small_env=(BB_MAX_BUFFER_GIB=4 "BB_GC_BUDGET_MB=$small_wired_mb")
 fi
 : "${BB_GAME_DIR:?set BB_GAME_DIR to the game folder}"
 P=$PWD/out/perf
@@ -69,8 +97,8 @@ stand)
     exit 2 ;;
 esac
 cat > "$P/$name.ini" <<EOT
-output_res=1920x1080
-standard_output_res=1920x1080
+output_res=$output
+standard_output_res=$output
 upscaler=metalfx
 preset=${PRESET:-3}
 sharpen=1
@@ -80,38 +108,55 @@ skip_intro=1
 show_fps=0
 texture_compression=1
 EOT
-ballast_pid=
-if awk -v gb="$ballast" 'BEGIN { exit !(gb > 0) }'; then
+helper_pids=()
+cleanup() {
+    for p in ${helper_pids[@]+"${helper_pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+}
+trap cleanup EXIT
+start_ballast() { # <label> <mem_ballast arguments...>
+    local label=$1 pid
+    shift
     if [[ ! -x out/mem_ballast ]]; then
         echo "out/mem_ballast missing: run bash build_macos.sh" >&2
         exit 2
     fi
-    out/mem_ballast "$ballast" > "$P/$name.ballast" &
-    ballast_pid=$!
-    trap 'kill "$ballast_pid" 2>/dev/null || true' EXIT
+    out/mem_ballast "$@" > "$P/$name.$label" &
+    pid=$!
+    helper_pids+=("$pid")
     for _ in $(seq 240); do
-        grep -q '^ready ' "$P/$name.ballast" && break
-        if ! kill -0 "$ballast_pid" 2>/dev/null; then
-            echo "mem_ballast exited before it was ready" >&2
+        grep -q '^ready ' "$P/$name.$label" && return 0
+        if ! kill -0 "$pid" 2>/dev/null; then
+            echo "mem_ballast ($label) exited before it was ready" >&2
             exit 1
         fi
         sleep 0.5
     done
-    if ! grep -q '^ready ' "$P/$name.ballast"; then
-        echo "mem_ballast not ready after 120 s" >&2
-        exit 1
-    fi
+    echo "mem_ballast ($label) not ready after 120 s" >&2
+    exit 1
+}
+if awk -v gb="$ballast" 'BEGIN { exit !(gb > 0) }'; then
+    start_ballast ballast "$ballast"
     echo "Ballast: $ballast GB"
 fi
+if (( lock_gb > 0 )); then
+    start_ballast locked --lock "$lock_gb"
+    echo "Small Mac: 8 GB ($lock_gb GB locked, Metal wired limit $small_wired_mb MB, 4 GiB buffers)"
+fi
+(
+    while :; do
+        vm_stat | awk -v t="$(date +%s)" '/Pages wired down/ { gsub(/\./, "", $4); print t, $4 }'
+        sleep 5
+    done
+) > "$P/$name.wired" &
+helper_pids+=("$!")
 status=0
 env BB_DATA_DIR="$data" BB_USER_DIR="$data/user" BB_SAVE_DIR="$data/user/savedata" BB_CONFIG="$P/$name.ini" \
     BB_BENCH_OUT="$P/$name.csv" BB_FRAME_STATS=1 BB_MODS_ENABLED=0 BB_PATCHES_DIR="$P/no-patches" \
-    "${mode[@]}" "$@" bash run.sh > "$P/$name.log" 2>&1 || status=$?
-if [[ -n $ballast_pid ]]; then
-    kill "$ballast_pid" 2>/dev/null || true
-    wait "$ballast_pid" 2>/dev/null || true
-fi
+    "${mode[@]}" ${small_env[@]+"${small_env[@]}"} "$@" bash run.sh > "$P/$name.log" 2>&1 || status=$?
+cleanup
+wait 2>/dev/null || true
 grep -E '^Benchmark: (done|failed)' "$P/$name.log" | tail -1 || true
 [[ $status == 0 ]] || echo "run.sh exited $status" >&2
 python3 tools/stall_report.py "$P/$name.log"
+awk -v page="$(pagesize)" '$2 > max { max = $2 } END { if (NR) printf "Wired peak: %.2f GB\n", max * page / 1073741824 }' "$P/$name.wired"
 exit $status
