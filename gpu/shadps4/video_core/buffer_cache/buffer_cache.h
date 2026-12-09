@@ -238,6 +238,10 @@ private:
     Layout layout = Layout::Legacy;
     u64 legacy_bytes = 0; ///< the legacy arena's length: the cap on all chunks
     u64 guard_bytes = 0;  ///< past each chunk (span, runs)
+    /// The largest chunk span and runs make (the largest Metal buffer less the guard).
+    u64 max_chunk_bytes = ~u64{0};
+    /// Whether legacy's one buffer can hold 5 GiB (not on 8 GB Macs: 4 GiB buffers).
+    bool legacy_fits = true;
     std::atomic<u64> chunk_bytes{0};
     std::mutex materialize_mutex;
     std::atomic<u64> misses{0};

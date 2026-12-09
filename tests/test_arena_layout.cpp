@@ -3,12 +3,16 @@
 // BB_ARENA_LAYOUT=runs with real Metal: one buffer per run of GPU-mapped guest memory, created by the
 // GPU command thread when the runs change; bindings, index offsets, downloads and the routes for
 // requests no buffer holds (a guard past a run, CPU-only memory read and written).
+// Modes (argv[1]): none; "8gb" (4 GiB Metal buffers, as on an 8 GB Mac: no legacy arena, the
+// default layout, the run at 4.5 GiB still reached, images charged the buffers as they are);
+// "split" (3 MiB buffers: a run larger than one buffer gets several).
 #include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string_view>
 #include <setjmp.h>
 #include <sys/mman.h>
 #include "common/elf_info.h"
@@ -116,14 +120,21 @@ int runtime_memory_read_backing(uintptr_t p, void* data, uint64_t n) {
 }
 #pragma GCC visibility pop
 
-int main() {
+int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    const std::string_view mode = argc > 1 ? argv[1] : "";
     setenv("BB_NULL_GPU", "1", 1);
     setenv("BB_DRAW_PIPE", "0", 1);
     setenv("BB_PIPELINE_CACHE", "0", 1);
     setenv("BB_READBACKS", "2", 1);
     setenv("BB_ARENA_LAYOUT", "runs", 1);
     setenv("BB_ARENA_GUARD_MB", "1", 1);
+    if (mode == "8gb") {
+        setenv("BB_MAX_BUFFER_GIB", "4", 1);
+        unsetenv("BB_ARENA_LAYOUT"); // the layout this Mac gets by default
+    } else if (mode == "split") {
+        setenv("BB_MAX_BUFFER_MIB", "3", 1); // 2 MiB pieces + the 1 MiB guard
+    }
     for (const auto& r : Regions) {
         void* p = mmap(reinterpret_cast<void*>(r.start), MappedSize, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
@@ -141,6 +152,20 @@ int main() {
     // thread's Refresh publishes the runs, and the GPU command thread creates the buffers.
     BbArenaRuns::Refresh();
     liverpool->SendCommand<true>([] {});
+
+    if (mode == "split") {
+        const auto [first, first_offset] = cache.ObtainBuffer(Base + Size, Size, false);
+        const auto [second, second_offset] =
+            cache.ObtainBuffer(Base + (2u << 20) + Size, Size, false);
+        Check(first != nullptr && first_offset == Size && first->SizeBytes() == (3u << 20),
+              "a run larger than one buffer starts in a buffer of the largest size");
+        Check(second != nullptr && second != first && second_offset == Size,
+              "its rest is in another, offsets from that one's start");
+        Check(cache.GetChunks().size() == 4, "two buffers for each 4 MiB run");
+        scheduler.Finish();
+        std::printf("%d failures\n", failures);
+        return failures ? 1 : 0;
+    }
 
     const auto [low, low_offset] = cache.ObtainBuffer(Base + Size, Size, false);
     const auto [high, high_offset] = cache.ObtainBuffer(HighRun + Size, Size, false);
@@ -188,6 +213,11 @@ int main() {
     cache.ReadMemory(CpuOnly, 8, false, true);
     Check(BbStats::uncovered_readbacks.load() == 1, "a read-back there is declined");
     Check(cache.GetChunks().size() == 2, "two buffers in all");
+    if (mode == "8gb") {
+        Check(BbStats::legacy_resident_bytes.load() == BbStats::layout_resident_bytes.load() &&
+                  BbStats::layout_resident_bytes.load() == 2 * (MappedSize + (1u << 20)),
+              "no legacy arena to charge: images are charged the buffers as they are");
+    }
     scheduler.Finish();
     std::printf("%d failures\n", failures);
     return failures ? 1 : 0;

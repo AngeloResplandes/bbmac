@@ -3249,3 +3249,26 @@ scene size).
   12% fewer CPU cycles on the critical path per frame (CPU time per draw rose from 5.5 to
   10.6 us with the clock), or that much less power spent off the critical path. Power levers
   that only move watts (spin, QoS, scene size, Low Power Mode) don't get there.
+
+## 2026-12-08: 8 GB Macs start: the runs layout no longer needs a 5 GiB Metal buffer
+
+A MacBook Air M1 8 GB (0.5.17.2, macOS 26.6.2) stopped in three launches out of three, about one
+second after the window opened: `buffer_cache.cpp:149` asserted "This Mac's GPU allows buffers of
+4.0 GiB; the game needs 5 GiB". The assert ran before the layout was chosen and applied to every
+layout, though only legacy needs one buffer that large. The runs layout also took the clamped
+4 GiB as its cap on all buffers, below the ~4.8 GiB the game's GPU memory reaches.
+
+Change (branch `small-mac-8gb`): legacy fits only with a 5 GiB buffer; where it does not, the
+default layout is runs, the step back from span is runs again, and the assert covers legacy only
+(BB_ARENA_LAYOUT=legacy, BB_ARENA_GIB, BB_DIRECT_MEMORY_ACCESS). span and runs keep the full 6 GiB
+arena; a piece larger than the largest buffer (less the guard) gets several buffers. There, the
+texture budget charges the buffers as they are, not the 6 GiB legacy arena (6 GiB against a
+~5 GiB working set would leave images nothing). `BB_MAX_BUFFER_MIB` joins `BB_MAX_BUFFER_GIB`.
+
+Tests (M5 16 GB): `arena-layout-test` in three modes (default; `8gb` = 4 GiB buffers; `split` =
+3 MiB buffers) passes, and `index-offset-test` and `chunk-table-test` pass (both test targets
+needed the repo root on their include path to build). Game with `BB_MAX_BUFFER_GIB=4`, 75 s to
+the title screen: 3 runs, 3338 MiB for the GPU; the largest buffer is 3325 MiB + 64 MiB guard
+(limit 3.938 GiB, no split), the last run ends at 4.80 GiB; 60 FPS, no Metal page faults, no
+layout fallback. Not yet measured: gameplay on a real 8 GB Mac (memory pressure and swap; see
+MACOS_BACKLOG).

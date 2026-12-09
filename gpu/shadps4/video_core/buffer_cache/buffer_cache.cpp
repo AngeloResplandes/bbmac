@@ -134,28 +134,26 @@ BufferCache::BufferCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_,
         return Common::AlignUp((dmem_mb << 20) + 1_GB, 512_MB);
     }();
     // One Metal buffer is limited to maxBufferLength, about 60% of the Mac's memory (28 GiB with
-    // 48 GB; ~9 GiB with 16 GB). BB_MAX_BUFFER_GIB pretends a lower limit (testing).
+    // 48 GB; ~9 GiB with 16 GB; 4 GiB with 8 GB). BB_MAX_BUFFER_GIB / BB_MAX_BUFFER_MIB pretend
+    // a lower limit (testing: BB_MAX_BUFFER_GIB=4 is an 8 GB Mac).
     u64 max_buffer = device.GetLimits().max_buffer_length;
     if (const char* env = std::getenv("BB_MAX_BUFFER_GIB")) {
         max_buffer = std::min<u64>(max_buffer, std::strtoull(env, nullptr, 10) << 30);
     }
-    const u64 arena_bytes = std::min<u64>(wanted_bytes, max_buffer & ~(256_MB - 1));
-    if (arena_bytes < wanted_bytes) {
-        reason = "the largest Metal buffer";
+    if (const char* env = std::getenv("BB_MAX_BUFFER_MIB")) {
+        max_buffer = std::min<u64>(max_buffer, std::strtoull(env, nullptr, 10) << 20);
     }
-    ASSERT_MSG(arena_bytes >= 5_GB,
-               "This Mac's GPU allows buffers of {:.1f} GiB; the game needs 5 GiB (a Mac with "
-               "at least 16 GB of memory)",
-               double(max_buffer) / double(1_GB));
+    // The legacy layout is one buffer for the whole arena, so there the largest Metal buffer
+    // limits the arena, and below 5 GiB the game's memory does not fit. span and runs make a
+    // buffer per piece of the game's GPU memory (MaterializeRuns splits pieces larger than the
+    // largest buffer), so on an 8 GB Mac (4 GiB buffers) they keep the whole arena.
+    const u64 legacy_arena_bytes = std::min<u64>(wanted_bytes, max_buffer & ~(256_MB - 1));
+    legacy_fits = legacy_arena_bytes >= 5_GB;
     u64 memsize = 0;
     size_t memsize_size = sizeof memsize;
     if (sysctlbyname("hw.memsize", &memsize, &memsize_size, nullptr, 0) != 0) {
         memsize = 0;
     }
-    std::printf("GPU arena: %.1f GiB (%s; the Mac has %.0f GB of memory, its largest Metal buffer "
-                "is %.1f GiB)\n",
-                double(arena_bytes) / double(1_GB), reason, double(memsize) / 1e9,
-                double(max_buffer) / double(1_GB));
     // bbport: the layout of guest memory in GPU buffers. legacy: one arena from MacArenaBase, as
     // above. span: one buffer from the first byte the game maps for the GPU to the last. runs:
     // one buffer per run of memory mapped for the GPU (~3.3 GiB of the arena's 6). The driver
@@ -167,11 +165,12 @@ BufferCache::BufferCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_,
     // (iogpu.wired_limit_mb); legacy on the others. On an 18 GB M3 Pro (macOS 27, issue #69) the
     // legacy arena's pinned memory pushed the Mac into swap: 54 FPS falling to 10-20 within a
     // minute; runs held 60 (FINDINGS 2026-10-26). BB_ARENA_LAYOUT=legacy|span|runs chooses.
-    legacy_bytes = arena_bytes;
-    mac_arena_end = MacArenaBase + arena_bytes;
+    // On a Mac whose largest Metal buffer is under 5 GiB (8 GB Macs) legacy cannot hold the
+    // game's memory: runs there, whatever the Mac's memory size says.
     const char* layout_name = std::getenv("BB_ARENA_LAYOUT");
     const bool small_mac = (memsize != 0 && memsize <= (24ULL << 30)) ||
-                           device.GetLimits().recommended_working_set <= (18ULL << 30);
+                           device.GetLimits().recommended_working_set <= (18ULL << 30) ||
+                           !legacy_fits;
     const std::string_view wanted_layout = layout_name ? layout_name
                                            : small_mac ? "runs"
                                                        : "legacy";
@@ -181,8 +180,8 @@ BufferCache::BufferCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_,
     const auto name_of = [](Layout l) {
         return l == Layout::Runs ? "runs" : l == Layout::Span ? "span" : "legacy";
     };
+    const char* forced = nullptr;
     if (layout != Layout::Legacy) {
-        const char* forced = nullptr;
         if (EmulatorSettings.IsDirectMemoryAccessEnabled()) {
             forced = "BB_DIRECT_MEMORY_ACCESS reads any guest memory by address";
         } else if (std::getenv("BB_ARENA_GIB") || std::getenv("BB_ARENA_MIB")) {
@@ -220,22 +219,47 @@ BufferCache::BufferCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_,
             layout = Layout::Legacy;
         } else if (!failed.empty() && (failed.starts_with("span") ||
                                        (failed.starts_with("runs") && layout == Layout::Runs))) {
-            const Layout back = failed.starts_with("span") ? Layout::Legacy : Layout::Span;
+            Layout back = failed.starts_with("span") ? Layout::Legacy : Layout::Span;
             if (!failed.empty() && failed.back() == '\n') {
                 failed.pop_back();
             }
+            if (back == Layout::Legacy && !legacy_fits) {
+                // No step back is left: legacy needs one buffer this Mac cannot make. runs again.
+                back = Layout::Runs;
+            }
             std::printf("GPU arena: layout %s, not %s: the last session had %s (delete %s to try "
-                        "it again)\n",
-                        name_of(back), name_of(layout), failed.c_str(), fallback.string().c_str());
+                        "it again)%s\n",
+                        name_of(back), name_of(layout), failed.c_str(), fallback.string().c_str(),
+                        back == Layout::Runs ? "; legacy needs a 5 GiB Metal buffer" : "");
             layout = back;
         }
     }
+    ASSERT_MSG(layout != Layout::Legacy || legacy_fits,
+               "This Mac's GPU allows buffers of {:.1f} GiB; the game needs 5 GiB in the legacy "
+               "layout ({}; leave BB_ARENA_LAYOUT, BB_ARENA_GIB and BB_DIRECT_MEMORY_ACCESS unset "
+               "on this Mac)",
+               double(max_buffer) / double(1_GB),
+               forced ? forced : "BB_ARENA_LAYOUT=legacy");
+    const u64 arena_bytes = layout == Layout::Legacy ? legacy_arena_bytes : wanted_bytes;
+    if (arena_bytes < wanted_bytes) {
+        reason = "the largest Metal buffer";
+    }
+    std::printf("GPU arena: %.1f GiB (%s; the Mac has %.0f GB of memory, its largest Metal buffer "
+                "is %.1f GiB)\n",
+                double(arena_bytes) / double(1_GB), reason, double(memsize) / 1e9,
+                double(max_buffer) / double(1_GB));
+    legacy_bytes = arena_bytes;
+    mac_arena_end = MacArenaBase + arena_bytes;
     if (layout != Layout::Legacy) {
         static const u64 guard_mb = [] {
             const char* env = std::getenv("BB_ARENA_GUARD_MB");
             return env ? std::strtoull(env, nullptr, 10) : 64;
         }();
         guard_bytes = guard_mb << 20;
+        // Each buffer holds its piece and the guard, within the largest Metal buffer.
+        max_chunk_bytes = max_buffer > guard_bytes + MIN_BLOCK_SIZE
+                              ? Common::AlignDown(max_buffer - guard_bytes, MIN_BLOCK_SIZE)
+                              : MIN_BLOCK_SIZE;
     }
     // bbport: what this layout makes resident (the driver wires it by its length) and Metal's
     // working set, for the logs of 16 and 24 GB Macs.
@@ -248,18 +272,32 @@ BufferCache::BufferCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_,
                 dma_bytes ? "" : ", not created: BB_DIRECT_MEMORY_ACCESS is off",
                 double(device.GetLimits().recommended_working_set) / double(1_MB));
     BbStats::layout_resident_bytes.store(arena_now + dma_bytes, std::memory_order_relaxed);
-    BbStats::legacy_resident_bytes.store(arena_bytes + bda_pagetable_size + fault_buffer_size,
+    // The texture budget charges the guest memory buffers as legacy would hold them (what a
+    // leaner layout frees goes to the rest of the Mac). Where legacy cannot exist (8 GB Macs)
+    // that would charge 6 GiB against a ~5 GiB working set and leave images nothing: there the
+    // buffers count as they are (MaterializeRuns adds each one to both).
+    BbStats::legacy_resident_bytes.store(legacy_fits ? arena_bytes + bda_pagetable_size +
+                                                           fault_buffer_size
+                                                     : arena_now + dma_bytes,
                                          std::memory_order_relaxed);
     BbArenaRuns::SetArena(MacArenaBase, mac_arena_end);
     if (layout == Layout::Legacy) {
         SetUpChunk(MacArenaBase, arena_bytes, "Guest Arena");
         return;
     }
+    const std::string why =
+        layout_name   ? std::string{"BB_ARENA_LAYOUT"}
+        : !legacy_fits ? fmt::format("this Mac's largest Metal buffer is {:.1f} GiB",
+                                     double(max_buffer) / double(1_GB))
+                       : std::string{"a Mac with 24 GB or less"};
     std::printf("GPU arena: layout %s (%s): buffers for the game's GPU memory as it "
-                "is mapped, %llu MiB past each, at most %.1f GiB in all\n",
-                name_of(layout), layout_name ? "BB_ARENA_LAYOUT" : "a Mac with 24 GB or less",
-                static_cast<unsigned long long>(guard_bytes >> 20),
+                "is mapped, %llu MiB past each, at most %.1f GiB in all",
+                name_of(layout), why.c_str(), static_cast<unsigned long long>(guard_bytes >> 20),
                 double(legacy_bytes) / double(1_GB));
+    if (max_chunk_bytes < legacy_bytes) {
+        std::printf(", %.3f GiB in one", double(max_chunk_bytes) / double(1_GB));
+    }
+    std::printf("\n");
     BbArenaRuns::SetListener(&BufferCache::OnRunsChanged, this);
     MaterializeRuns(); // the runs mapped before the renderer started (none yet: the first record)
     layout_monitor = std::jthread{[this](std::stop_token stop) { MonitorLayout(stop); }};
@@ -321,7 +359,10 @@ void BufferCache::MaterializeRuns() {
                 continue;
             }
             const auto* next = chunks.NextAfter(p);
-            const VAddr end = std::min<VAddr>(w.end, next ? next->start : w.end);
+            // A piece larger than the largest Metal buffer (span, or a run past ~4 GiB on an
+            // 8 GB Mac) gets several buffers; a request across their seam takes the slow route.
+            const VAddr end = std::min<VAddr>({w.end, next ? next->start : w.end,
+                                               p + max_chunk_bytes});
             const u64 bytes = end - p;
             if (chunk_bytes.load() + bytes + guard_bytes > legacy_bytes) {
                 std::printf("GPU arena: no buffer for %#llx-%#llx: the buffers would pass the "
@@ -343,6 +384,10 @@ void BufferCache::MaterializeRuns() {
             const u64 total = chunk_bytes.fetch_add(bytes + guard_bytes) + bytes + guard_bytes;
             BbStats::layout_resident_bytes.fetch_add(bytes + guard_bytes,
                                                      std::memory_order_relaxed);
+            if (!legacy_fits) {
+                BbStats::legacy_resident_bytes.fetch_add(bytes + guard_bytes,
+                                                         std::memory_order_relaxed);
+            }
             std::printf("GPU arena: buffer %#llx-%#llx, %.3f MiB + %llu MiB guard, in %.1f ms; "
                         "guest memory buffers now %.1f MiB\n",
                         static_cast<unsigned long long>(p), static_cast<unsigned long long>(end),
