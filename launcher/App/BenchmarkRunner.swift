@@ -117,40 +117,6 @@ final class SystemSampler: @unchecked Sendable {
 
 /// The Mac, for the report's header.
 enum BenchmarkSystem {
-    private static func string(_ name: String) -> String {
-        var size = 0
-        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 0 else { return "unknown" }
-        var bytes = [CChar](repeating: 0, count: size)
-        guard sysctlbyname(name, &bytes, &size, nil, 0) == 0 else { return "unknown" }
-        return String(cString: bytes)
-    }
-
-    private static func int(_ name: String) -> Int {
-        var value: Int64 = 0
-        var size = MemoryLayout<Int64>.size
-        guard sysctlbyname(name, &value, &size, nil, 0) == 0 else { return 0 }
-        // 4-byte values fill the low half.
-        return size == 4 ? Int(Int32(truncatingIfNeeded: value)) : Int(value)
-    }
-
-    /// AGXAccelerator's gpu-core-count (Apple GPUs; best effort).
-    private static func gpuCores() -> Int? {
-        var iterator: io_iterator_t = 0
-        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"), &iterator) == KERN_SUCCESS else {
-            return nil
-        }
-        defer { IOObjectRelease(iterator) }
-        var service = IOIteratorNext(iterator)
-        while service != 0 {
-            defer { IOObjectRelease(service); service = IOIteratorNext(iterator) }
-            if let value = IORegistryEntryCreateCFProperty(service, "gpu-core-count" as CFString, kCFAllocatorDefault, 0)?
-                .takeRetainedValue() as? Int {
-                return value
-            }
-        }
-        return nil
-    }
-
     private static func power() -> String {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let type = IOPSGetProvidingPowerSourceType(snapshot)?.takeUnretainedValue() as String? else { return "unknown" }
@@ -173,11 +139,12 @@ enum BenchmarkSystem {
     static func current(info: [String: Any]) -> BenchmarkSystemInfo {
         let os = ProcessInfo.processInfo.operatingSystemVersion
         let short = info["CFBundleShortVersionString"] as? String ?? "development build"
+        let mac = MacHardware.current()
         return BenchmarkSystemInfo(
-            model: string("hw.model"), chip: string("machdep.cpu.brand_string"),
-            performanceCores: int("hw.perflevel0.physicalcpu"), efficiencyCores: int("hw.perflevel1.physicalcpu"),
-            gpuCores: gpuCores(), memoryGB: int("hw.memsize") >> 30,
-            macOS: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)", macOSBuild: string("kern.osversion"),
+            model: MacHardware.sysctlString("hw.model"), chip: mac.chip,
+            performanceCores: mac.performanceCores, efficiencyCores: mac.efficiencyCores,
+            gpuCores: mac.gpuCores, memoryGB: mac.memoryGB,
+            macOS: "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)", macOSBuild: MacHardware.sysctlString("kern.osversion"),
             appVersion: short, appBuild: info["CFBundleVersion"] as? String ?? short, commit: info["BBCommit"] as? String,
             display: display(), power: power(), lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled)
     }

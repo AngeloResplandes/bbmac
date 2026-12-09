@@ -20,6 +20,10 @@
 #include "common/assert.h"
 #include "bbport_arena_runs.h"
 #include "bbport_toggles.h"
+#include "bbport_split.h"
+#include "host/bbgpu_memory.h"
+#include <dispatch/dispatch.h>
+#include <memory>
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 #include "common/debug.h"
 #include "common/thread.h"
@@ -346,7 +350,7 @@ struct FrameTrace {
     // What the GPU process did between the previous flip and this one.
     double gpu_cpu_ms, rec_busy_ms, rec_idle_ms, ahead_ms, drain_ms, host_copies_ms,
         compile_wait_ms, game_fault_ms, game_main_cpu_ms, game_flip_cpu_ms, game_cpu_ms,
-        game_busiest_ms;
+        game_busiest_ms, fault_pickup_ms, fault_work_ms, fault_protect_ms;
     char game_busiest[32];
     u64 preempted, draws, compiles, gpu_done, game_faults;
     // Cumulative at the flip, for the benchmark's per-frame deltas.
@@ -357,7 +361,7 @@ struct FrameTrace {
 struct SpikeCounters {
     enum : u32 { GpuCpu, Preempted, Draws, RecBusy, RecIdle, Ahead, Drain, HostCopies,
                  CompileWait, Compiles, GpuDone, GameFaults, GameFaultNs, GameMainCpu,
-                 GameFlipCpu, Count };
+                 GameFlipCpu, FaultPickup, FaultWork, FaultProtect, Count };
     u64 last[Count]{};
     static void Read(u64* v) {
         v[GpuCpu] = BbStats::gpu_user_us.load() + BbStats::gpu_sys_us.load();
@@ -376,6 +380,9 @@ struct SpikeCounters {
         v[GameFaultNs] = shared ? __atomic_load_n(&shared->game_fault_ns, __ATOMIC_RELAXED) : 0;
         v[GameMainCpu] = shared ? __atomic_load_n(&shared->game_main_cpu_ns, __ATOMIC_RELAXED) : 0;
         v[GameFlipCpu] = shared ? __atomic_load_n(&shared->game_flip_cpu_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultPickup] = shared ? __atomic_load_n(&shared->fault_pickup_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultWork] = shared ? __atomic_load_n(&shared->fault_work_ns, __ATOMIC_RELAXED) : 0;
+        v[FaultProtect] = shared ? __atomic_load_n(&shared->fault_protect_ns, __ATOMIC_RELAXED) : 0;
     }
     void Fill(FrameTrace& t) {
         u64 now[Count];
@@ -400,6 +407,9 @@ struct SpikeCounters {
         t.game_fault_ms = d[GameFaultNs] / 1e6;
         t.game_main_cpu_ms = d[GameMainCpu] / 1e6;
         t.game_flip_cpu_ms = d[GameFlipCpu] / 1e6;
+        t.fault_pickup_ms = d[FaultPickup] / 1e6;
+        t.fault_work_ms = d[FaultWork] / 1e6;
+        t.fault_protect_ms = d[FaultProtect] / 1e6;
         // Per-frame values from the game's last flip submit (not counters).
         BbGpuShared* shared = BbSplit::Host() ? BbSplit::Shared() : nullptr;
         t.game_cpu_ms = shared ? __atomic_load_n(&shared->game_frame_cpu_ns, __ATOMIC_ACQUIRE) / 1e6 : 0;
@@ -579,7 +589,7 @@ private:
                 "vkQueuePresent %.1f), presented->display %.1f | GPU thread on CPU %.1f ms, %llu "
                 "preempted, %llu draws; recording busy %.1f idle %.1f, frames-ahead wait %.1f, "
                 "recorder waits %.1f, host copies %.1f; %llu GPU frames done; %llu compiles "
-                "(%.1f ms waited) | game: %llu GPU page faults, %.1f ms waited; on CPU: main "
+                "(%.1f ms waited) | game: %llu GPU page faults, %.1f ms waited (host pickup %.1f, locks+work %.1f, protect relay %.1f); on CPU: main "
                 "thread %.1f ms, flip thread %.1f ms, all threads %.1f ms, busiest %s %.1f ms\n",
                 t.id, t.id - prev.id, prev.id, game, mark(late_game), flip, mark(late_flip),
                 present, mark(late_present), display, mark(late_display),
@@ -594,7 +604,7 @@ private:
                 t.ahead_ms, t.drain_ms, t.host_copies_ms,
                 static_cast<unsigned long long>(t.gpu_done),
                 static_cast<unsigned long long>(t.compiles), t.compile_wait_ms,
-                static_cast<unsigned long long>(t.game_faults), t.game_fault_ms,
+                static_cast<unsigned long long>(t.game_faults), t.game_fault_ms, t.fault_pickup_ms, t.fault_work_ms, t.fault_protect_ms,
                 t.game_main_cpu_ms, t.game_flip_cpu_ms, t.game_cpu_ms, t.game_busiest,
                 t.game_busiest_ms);
         }
@@ -916,6 +926,51 @@ void VideoOutDriver::Flip(const Request& req) {
                             static_cast<unsigned long long>(
                                 presenter ? presenter->GetDevice().ErrorCount() : 0));
                 BbArenaRuns::PrintStats();
+            }
+            // bbport: the Mac's memory and both processes' (host/bbgpu_memory.h): paging is what
+            // slowed the 16 GB M5 (docs/superpowers/specs/2026-12-08-m5-memory-footprint-design.md).
+            // GPU host only: it reads the game's footprint by pid and walks its own guest view.
+            // The guest walk takes ~15 ms on the 16 GB M5, too long for the Frame stats thread:
+            // sample on a serial background queue (the line still follows its window's stats).
+            if (BbSplit::Host()) {
+                struct MemRequest {
+                    int game_pid;
+                    u64 used, resident, freed, writebacks;
+                };
+                static dispatch_queue_t queue = dispatch_queue_create(
+                    "bb.memory-line",
+                    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+                                                            QOS_CLASS_UTILITY, 0));
+                const BbGpuShared* shared = BbSplit::Shared();
+                auto* request = new MemRequest{shared ? shared->game_pid : 0,
+                                               BbStats::gc_used_bytes.load(),
+                                               BbStats::gc_resident_bytes.load(),
+                                               BbStats::gc_freed_images.load(),
+                                               BbStats::gc_writebacks.exchange(0)};
+                dispatch_async_f(queue, request, [](void* context) {
+                    std::unique_ptr<MemRequest> req(static_cast<MemRequest*>(context));
+                    static BbMemSample previous{};
+                    static bool have_previous = false;
+                    static auto previous_time = std::chrono::steady_clock::now();
+                    static u64 previous_freed = 0;
+                    const auto started = std::chrono::steady_clock::now();
+                    BbMemSample sample{};
+                    bbgpu_mem_sample(&sample, req->game_pid, BBGPU_GUEST_MIN, BBGPU_GUEST_MAX);
+                    const auto sampled = std::chrono::steady_clock::now();
+                    char line[512];
+                    bbgpu_mem_format(line, sizeof line, &sample,
+                                     have_previous ? &previous : nullptr,
+                                     std::chrono::duration<double>(sampled - previous_time).count(),
+                                     req->used, req->resident, req->freed - previous_freed,
+                                     req->writebacks);
+                    std::printf("%s; sampled in %.1f ms\n", line,
+                                std::chrono::duration<double, std::milli>(sampled - started)
+                                    .count());
+                    previous = sample;
+                    have_previous = true;
+                    previous_time = sampled;
+                    previous_freed = req->freed;
+                });
             }
             // bbport: lazy texture usages (VideoCore::Image::allowed_shader_write).
             if (const u64 upgrades = BbStats::texture_upgrades.exchange(0)) {

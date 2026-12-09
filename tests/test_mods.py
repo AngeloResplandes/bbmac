@@ -97,6 +97,21 @@ class ModTests(unittest.TestCase):
                 capture_output=True, text=True, check=True)
             self.assertEqual((Path(result.stdout.strip()) / 'dvdroot_ps4/chr/a.dcx').read_bytes(), expected)
 
+    def test_port_layer_is_below_the_mods_and_kept_without_them(self):
+        layer = self.root / 'out' / 'fov'
+        (layer / 'dvdroot_ps4/chr').mkdir(parents=True)
+        (layer / 'dvdroot_ps4/chr/a.dcx').write_bytes(b'layer')
+        (layer / 'dvdroot_ps4/chr/b.dcx').write_bytes(b'layer b')
+        self.mod('A', b'mod a')
+        missing = self.root / 'out' / 'none'
+        for enabled, a, b in [('1', b'mod a', b'layer b'), ('0', b'layer', b'layer b')]:
+            result = subprocess.run([sys.executable, str(ROOT / 'scripts/mods.py'), str(self.game),
+                '--out', str(self.root / 'out'), '--mods-dir', str(self.moddir), '--enabled', enabled,
+                '--layer', str(layer), '--layer', str(missing)], capture_output=True, text=True, check=True)
+            view = Path(result.stdout.strip())
+            self.assertEqual((view / 'dvdroot_ps4/chr/a.dcx').read_bytes(), a)
+            self.assertEqual((view / 'dvdroot_ps4/chr/b.dcx').read_bytes(), b)
+
     def test_app0_wrapped_mod_discovered(self):
         self.moddir.mkdir()
         (self.moddir / 'Wrapped/app0/dvdroot_ps4').mkdir(parents=True)

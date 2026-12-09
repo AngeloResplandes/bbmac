@@ -64,6 +64,9 @@ fi
 cflags=(-std=c11 -O2 -g -Wall -Wextra -Werror -pthread "${ARCH[@]}")
 "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc src/probe.c "${runtime[@]}" src/gpu_process.c out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -framework CoreFoundation -o out/bb-probe
 echo "Built $PWD/out/bb-probe"
+# The memory ballast for the M5 memory passes (tools/mem_ballast.c, tools/m5_pass.sh BALLAST_GB).
+/usr/bin/clang -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g -Wall -Wextra -Werror \
+    tools/mem_ballast.c -o out/mem_ballast
 # Native arm64 GPU process (docs/DESIGN_NATIVE_GPU_PROCESS.md): the GPU
 # library built arm64 (scripts/macos/build_gpu_arm64.sh, needs deps/arm64 from
 # BB_DEPS_ARCH=arm64 scripts/macos/bootstrap_deps.sh) linked into out/bbgpu-host.
@@ -100,6 +103,8 @@ if [[ ${1:-} == --test ]]; then
     python3 tests/test_launcher_stop.py
     "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc tests/test_pad.c src/runtime_bindings.c src/runtime_host.c "${libraries[@]}" -Wl,-rpath,"$PREFIX/lib" -o out/pad-test
     out/pad-test
+    "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc tests/test_mouse_camera.c src/runtime_bindings.c "${libraries[@]}" -o out/mouse-camera-test
+    out/mouse-camera-test
     "$CC" "${cflags[@]}" -DBB_TEST_HOOKS "${includes[@]}" -I. -Isrc tests/test_runtime.c "${runtime[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/runtime-test
     out/runtime-test
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_render_guard.c src/runtime_render_guard.c -o out/render-guard-test
@@ -118,6 +123,9 @@ if [[ ${1:-} == --test ]]; then
     /usr/bin/clang++ -std=c++20 -O1 -Wall -Wextra -Werror -Igpu/shim tests/test_mac_settings.cpp \
         gpu/shim/bbport_settings.cpp gpu/shim/bbport_mac_settings.cpp -o out/mac-settings-test
     out/mac-settings-test
+    # The texture collector's marks and image cap (gpu/shim/bbport_image_budget.h).
+    /usr/bin/clang++ -std=c++20 -O1 -Wall -Wextra -Werror -Igpu/shim tests/test_image_budget.cpp -o out/image-budget-test
+    out/image-budget-test
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_mac_menu_assets.py
     "${PYTHON:-python3}" -m unittest discover -s tests -p test_exit_menu_assets.py
     # The loader's patch bounds (src/loader_bounds.h); test_code_patches.py runs it on the patch
@@ -126,7 +134,7 @@ if [[ ${1:-} == --test ]]; then
     out/loader-bounds-test
     # Patch builder and code patches (scripts/patches.py, scripts/cave.py and its modules).
     for suite in test_patches test_patch_guard test_code_patches test_cloth test_cloth_time test_air_drag \
-            test_effect_time test_foliage_time test_crash_guards; do
+            test_effect_time test_foliage_time test_crash_guards test_fov test_mods test_stall_report test_mem_ballast; do
         PYTHONPATH=tests "${PYTHON:-python3}" -m unittest "$suite"
     done
     "$CC" "${cflags[@]}" -I. -Isrc tests/test_mac_menu.c -o out/mac-menu-test
@@ -139,6 +147,16 @@ if [[ ${1:-} == --test ]]; then
     /usr/bin/clang -arch x86_64 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g \
         -Wall -Wextra -Werror -I. tests/test_bbgpu_rings.c -o out/bbgpu-rings-test
     arch -x86_64 out/bbgpu-rings-test
+    # Spin-then-wait, QoS and environment helpers (host/bbgpu_shared.h), both architectures.
+    /usr/bin/clang -arch x86_64 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g \
+        -Wall -Wextra -Werror -I. tests/test_fault_wait.c -o out/fault-wait-test
+    arch -x86_64 out/fault-wait-test
+    arch -arm64 out/fault-wait-test
+    # The GPU host's Memory line (host/bbgpu_memory.h), both architectures.
+    /usr/bin/clang -arch x86_64 -arch arm64 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET -std=c11 -O2 -g \
+        -Wall -Wextra -Werror -I. tests/test_memory_sample.c -o out/memory-sample-test
+    arch -x86_64 out/memory-sample-test
+    arch -arm64 out/memory-sample-test
     # The GPU process split end to end (opens the host's window for a moment).
     if [[ -x out/bbgpu-host ]]; then
         "$CC" "${cflags[@]}" "${includes[@]}" -I. -Isrc tests/test_gpu_split.c "${runtime[@]}" src/gpu_process.c \

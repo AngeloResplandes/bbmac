@@ -32,6 +32,7 @@
  * exercise the spare pool. */
 #define _GNU_SOURCE
 #include "runtime.h"
+#include "runtime_mouse_camera.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -134,6 +135,7 @@ const char *runtime_patch_conflict(uint64_t offset, const unsigned char *data, s
     static const unsigned char timed_call[]={0xe8,0xa2,0xce,0xb3,0x00};
     if (changes_bytes(offset,data,size,0x2483ec1-0x400000,timed_call,sizeof(timed_call)))
         return "timed condition wait";
+    if (runtime_mouse_camera_sites_conflict(offset,size)) return "direct mouse camera";
     const char *env=getenv("BB_CONTEXT_LOCK");
     const int lock_off=env && env[0]=='0';
     env=getenv("BB_FRAME_POOL");

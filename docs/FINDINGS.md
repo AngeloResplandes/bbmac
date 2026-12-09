@@ -2830,3 +2830,422 @@ The QoS boost is narrower than PC 52d4c75, which boosts every thread at PS4 prio
 (2026-12-06) shows the game's seven `EzWorkPool_Type*` job workers at 256, in the same band as FMOD (256-265), so
 the Mac boosts only threads whose name starts with `FMOD` (`runtime_thread_qos_boosted`, checked at thread start
 and on a rename). The job workers keep the default QoS and don't move ahead of `bb:DrawRec` or the GPU host.
+
+## 2026-12-07: recommended settings calibration, Apple M5 (8-core GPU, 16 GB, macOS 27.2)
+
+MacBook Air (Mac17,3, 2560x1664, 60 Hz), on AC power, branch `recommended-settings`. A copy of the
+player's save (not the benchmark save; standing where it loads, ~650 draws/frame), window, upscaler
+off, uncapped (`BB_FPS=uncap BB_FPS_LIMIT=0 BB_VBLANK_HZ=480 BB_PRESENT_MODE=Immediate`), 30 s stand
+through the game's own throughput mode (`BB_BENCHMARK=throughput`, `BB_BENCH_OUT`).
+
+- **1920x1080 native:** 2065 frames in 30.0 s = **68.8 FPS**, GPU-bound: GPU 14.14 ms median
+  (p90 15.06), busy 98%; game CPU 10.9 ms. (On this 60 Hz panel 1504 rows repeat `t_ms` with
+  `frame_ms=0`: count rows over the pass's duration, MACOS_BACKLOG.)
+- **1280x720 native:** the throughput mode never saw gameplay (frames over 1000 draws; this spot had
+  ~500 at 720p), so from the Frame stats lines of the same run once loaded: ~90 FPS, GPU busy
+  ~9.1 ms/frame (81-87%), ~500 draws/frame.
+- **Cost is not per pixel:** 14.1 ms at 2.07 MP vs ~9.1 ms at 0.92 MP fits t = 5.1 ms + 4.4 ms/MP,
+  a fixed part of 36% at 1080p (the 720p frame also drew fewer draws, so the fixed part may be
+  larger). The M4 Max shows the same, more so: 6.1 ms at 1080p, 7.39 ms at 1440p (2026-11-18).
+- **Constants** (owner's choice: keep the per-pixel model, recalibrate): `megapixelFPSPerCore`
+  2.1 → **5.1**, from the M4 Max's ~6.8 ms GPU time at 1080p native uncapped (2026-10-24; its FPS is
+  game-CPU-limited there): 1000 / 6.8 × 2.0736 / (40 × 1.5). M5 generation factor 1.8 → **3.5**
+  (68.8 × 2.0736 / (8 × 5.1)); it folds the M4 Max's fixed cost in, it is not a hardware ratio.
+  M1-M4 factors unchanged (estimates). Recommended profile for this Mac: **1920 × 1080, MetalFX
+  Quality (1280x720 render), 60 FPS cap**, fixed timing (was 1280 × 720 MetalFX Quality with 2.1/1.8).
+- **10.4 minutes of play with that profile** (the player's save copy, 125 five-second Frame stats
+  windows in gameplay): average **57.2 FPS**, median 59.3, lowest window 40.1; 24 windows under 55,
+  10 under 50, none under 40. GPU 13.8 ms/frame median (p90 14.8) at a 1280x720 render plus MetalFX:
+  more than the 720p-native stand (9.1 ms) because play scenes draw more (median 698, up to 1455
+  draws/frame). Most dips are GPU-bound (15-17 ms windows near the end of the run); a few (40-47 FPS
+  at 13-14 ms) are not. A lower quality level would save little (the fixed part dominates), so the
+  profile stays; 1080p native would not hold 60 here.
+
+### 2026-12-07: what buys headroom on the M5 (quality level vs game effects)
+
+Same Mac and save copy, 1920x1080 output, uncapped 30 s stands (`BB_BENCHMARK=throughput`,
+`BB_BENCH_MIN_DRAWS=300` so this ~650-draw spot counts as gameplay), 90 s cool-down between passes,
+run A B C D A; thermal state nominal before every pass ("fair" only after the last). Medians of the
+measuring Frame stats windows:
+
+| Pass | Render | FPS | GPU ms/frame |
+|---|---|---|---|
+| A: MetalFX Quality, effects on (recommended profile) | 1280x720 | 91.5 | 10.9 |
+| B: MetalFX Performance, effects on | 960x540 | ~110 (116 → 100 over the pass) | 8.9 |
+| C: MetalFX Quality, effects off | 1280x720 | 92 | 10.8 |
+| D: MetalFX Performance, effects off | 960x540 | ~114 | 8.6 |
+| A again | 1280x720 | 91 | 10.9 |
+
+- A and A-again match: no thermal drift across the run.
+- **Quality → Performance saves ~2.0 ms (18%)** of GPU time here. Effects off (DoF, motion blur,
+  chromatic aberration, SSAO, dynamic-light shadows) save only 0.1-0.3 ms: not worth the look.
+- Play with the recommended profile ran 13.8 ms median, 15-17 ms in the heaviest windows (section
+  above). The same 18% would put those at ~11-14 ms, under the 16.7 ms budget; the few non-GPU dips
+  (40-47 FPS at 13-14 ms) and the ~1 s loading hitches would remain.
+- The recommender's per-pixel model thinks this Mac nearly fits 1080p native at 60 (capacity from a
+  ~650-draw stand); play scenes draw up to twice that. Its headroom factor does not cover play.
+- The CSV's row-count FPS is wrong for C, D and A-again (repeated `t_ms`, MACOS_BACKLOG); the Frame
+  stats FPS above is from the log.
+- **Model changed** (same day, owner's choice): frame time = 5 ms fixed + 48 ms per megapixel per
+  M1-equivalent core (+ MetalFX 0.19 × output megapixels), × 1.59 for the heaviest play, within 90%
+  of the frame (docs/DESIGN_RECOMMENDED_SETTINGS.md). M5 factor 3.5 → 1.36. The M5 Air now gets
+  1920 × 1080 MetalFX Performance at 60; the M4 Max on its own display 3456 × 1944 MetalFX Quality
+  (was 2560 × 1440 native).
+
+### 2026-12-07: M5 stall baseline (perf-m5-stalls, Milestone 0)
+
+docs/superpowers/specs/2026-12-07-m5-stall-optimization-design.md. Build 127329d (fault wait split in
+the spike line); 1920 × 1080 MetalFX Performance; M5 MacBook Air, 16 GB, macOS 27.2.1, on AC.
+Scripted passes: `tools/m5_pass.sh` (route = Central Yharnam replay at the 60 cap with
+`BB_BENCH_MIN_DRAWS=300`, the scene draws ~964 a frame; stand = 30 s uncapped on the calibration
+save), warm shared GPU cache, 90 s cool-downs, thermal state 0 → 1 (fair). Play = the user,
+~12 min in the game (`0.5.17-perf0`, launcher session log). Report: `tools/stall_report.py`.
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault share | fault wait median / p90 |
+|---|---|---|---|---|---|---|---|---|
+| route 1 | 57.2 | 36.2 | 16/32 | 9 | 466 | 11 | 84% | 5.2 / 15.1 ms |
+| route 2 | 54.2 | 34.8 | 20/32 | 10 | 466 | 16 | 82% | 6.8 / 18.3 ms |
+| stand 1 (uncapped) | 110.3 | 90.5 | 0/8 | 0 | 35 | 7 | 23% | 1.4 / 18.2 ms |
+| stand 2 (uncapped) | 111.5 | 95.6 | 0/8 | 0 | 30 | 6 | 10% | 1.1 / 13.6 ms |
+| play, 12 min | 49.0 | 27.3 | 117/142 | 81 | 2534 | 56 | 84% | 5.7 / 14.3 ms |
+
+Other causes in route/play: drawable 4-5%, main thread 1-5%, area load 1-3%, compile 0 (warm).
+Two route passes of the same build differ by ~5% in FPS and ~10% in spike count: A/B differences
+smaller than that need repeats.
+
+Fault wait split, summed over the printed spikes (ms):
+
+| run | host pickup | locks+work | protect relay | reply and game side |
+|---|---|---|---|---|
+| route 1 | 1671 (48%) | 526 (15%) | 831 (24%) | 420 (12%) |
+| route 2 | 2049 (50%) | 156 (4%) | 1068 (26%) | 821 (20%) |
+| play | 9092 (48%) | 1865 (10%) | 4800 (25%) | 3155 (17%) |
+
+- The GPU is not the limit: the same scenes stand at ~110 FPS uncapped. The dips are CPU-side
+  waits on relayed write faults while moving through the world.
+- **Host pickup** (push → the host's single fault thread takes the record) is the largest part.
+  It includes waiting behind earlier faults of the same burst on that one thread, not only the
+  thread's wake-up. Next: F1 (fault thread QoS and spin) measures how much of it is wake-up; what
+  remains is queueing (several game threads faulting at once), which points at F2/F3.
+- **Protect relay** (the host asking the game process to change page protection and waiting) is
+  the second part, ~25%: F3 (game-side unprotect) removes it.
+
+### 2026-12-07: F1, fault-path QoS and spin (M5)
+
+Same setup as the baseline (M5 Air, 1080p MetalFX Performance, route at the 60 cap, warm shared GPU
+cache, 90 s cool-downs, 120 s idle first, thermal state 0 or 1 before every pass). Switches:
+`BB_FAULT_QOS=interactive` (host fault thread and the game's `bb:GpuProtect`) and
+`BB_FAULT_SPIN_US=50` (the faulting thread's reply wait, the host's protect acknowledgement wait, and
+the two ring waits: the host's fault ring peek and `bb:GpuProtect`'s protect ring peek,
+`bbgpu_ring_peek_spin`). Defaults stay off.
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault spikes (share) | fault wait median / p90 |
+|---|---|---|---|---|---|---|---|---|
+| off 1 | 55.2 | 33.5 | 19/32 | 10 | 516 | 16 | 327 (63%) | 3.5 / 9.0 ms |
+| on 1 (QoS + spin) | 54.5 | 34.2 | 19/31 | 5 | 508 | 10 | 95 (19%) | 1.9 / 4.6 ms |
+| off 2 | 50.2 | 25.7 | 25/35 | 17 | 572 | 16 | 306 (53%) | 3.3 / 7.0 ms |
+| on 2 (QoS + spin) | 49.0 | 34.1 | 26/35 | 22 | 596 | 10 | 82 (14%) | 1.9 / 3.5 ms |
+| QoS only | 48.6 | 31.2 | 26/35 | 18 | 597 | 12 | 343 (57%) | 3.3 / 6.4 ms |
+| spin only | 54.1 | 28.4 | 20/33 | 11 | 528 | 11 | 184 (35%) | 2.6 / 5.1 ms |
+
+Fault wait split, summed over the printed spikes (ms):
+
+| run | host pickup | locks+work | protect relay | reply and game side |
+|---|---|---|---|---|
+| off 1 | 1017 | 606 | 776 | 271 |
+| on 1 | 463 | 478 | 450 | 259 |
+| off 2 | 999 | 458 | 796 | 339 |
+| on 2 | 416 | 314 | 513 | 267 |
+| QoS only | 895 | 424 | 812 | 415 |
+| spin only | 684 | 439 | 571 | 311 |
+
+- The fault path itself got faster with both switches: median wait 3.4 -> 1.9 ms, p90 ~8 -> ~4 ms,
+  host pickup halved, protect relay down a third to a half, and the spikes caused by a fault fell
+  by 70-75% (327 -> 95, 306 -> 82). Spin alone gets about half of that, QoS alone nothing
+  measurable (a thread that is already running gains nothing from a higher class).
+- The frames did not get better: total spikes stayed at 508-596 (the same frames are still over
+  the threshold, now classified `other`: 95 -> 202, 154 -> 367), FPS median did not rise (54.5 vs
+  55.2, 49.0 vs 50.2) and windows under 50 went 10 -> 5 and 17 -> 22. The two "off" passes differ
+  by 9% in FPS, more than the noise of the baseline (5%), so a 1-2% FPS difference says nothing.
+- **Decision: F1 does not win** by the rule (fault wait and fault spikes both down >= 10% in both
+  pairs, with FPS median not lower): the fault numbers pass, FPS is lower in both pairs (-1.3%,
+  -2.4%, within noise but not "not lower"). No extra pair was run: the rule needs both pairs, and a
+  third could not undo the two. Both defaults stay off (`BB_FAULT_QOS` unset, `BB_FAULT_SPIN_US`
+  unset = 0). The spikes are not decided by the fault wait: removing ~1.5 ms of it moves the frames
+  to another cause. The remaining ~1.9 ms wait is queueing and the protect round trip, which
+  points at F2/F3.
+- Cost of spinning: a 50 us spin per fault wait and idle spin of two threads between faults is
+  cheap here, but unmeasured in power and thermals.
+
+### 2026-12-07: thread QoS on the M5 (4 P + 6 E cores)
+
+Same setup as the baseline and F1 (M5 Air, 1080p MetalFX Performance, route at the 60 cap, warm shared
+GPU cache, 120 s idle first, 90 s between passes, thermal state 0 or 1 before every pass, on AC). Ten
+passes, every variant between off passes (script `out/perf/qos.sh`, not committed). Switches (all
+default off / unchanged): `BB_GAME_QOS=1` (game `main` + `GXRenderThread` at user interactive),
+`BB_GAME_QOS=2` (also the `EzWorkPool*` job workers), `BB_PREP_QOS=initiated` (draw prep workers,
+default background), `BB_RENDER_QOS=interactive` (host `ring_thread` and `bb:DrawRec`).
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | fault / main_thread / other_thread / other (spikes) | spike main_cpu / game median (ms) |
+|---|---|---|---|---|---|---|---|---|
+| off 1 | 56.0 | 38.9 | 18/32 | 7 | 470 | 13 | 334 / 39 / 7 / 61 | 15.7 / 22.7 |
+| game1 1 | 51.0 | 25.2 | 24/36 | 18 | 585 | 35 | 351 / 42 / 1 / 127 | 14.9 / 25.0 |
+| game2 1 | 47.0 | 20.7 | 28/36 | 21 | 636 | 26 | 357 / 73 / 5 / 98 | 16.3 / 22.8 |
+| off 2 | 47.5 | 23.3 | 25/35 | 18 | 621 | 35 | 349 / 37 / 3 / 132 | 14.7 / 23.3 |
+| game2 2 | 44.2 | 21.9 | 29/38 | 24 | 658 | 22 | 408 / 38 / 6 / 129 | 15.6 / 26.2 |
+| game1 2 | 42.7 | 31.0 | 34/39 | 27 | 717 | 19 | 418 / 28 / 2 / 214 | 14.2 / 23.8 |
+| off 3 | 41.4 | 25.8 | 31/39 | 26 | 678 | 23 | 417 / 50 / 6 / 138 | 15.5 / 25.6 |
+| prep initiated | 47.2 | 27.0 | 26/36 | 20 | 655 | 21 | 356 / 41 / 3 / 218 | 15.7 / 24.5 |
+| render interactive | 51.3 | 29.9 | 23/34 | 16 | 576 | 12 | 354 / 40 / 4 / 129 | 14.2 / 22.9 |
+| off 4 | 50.5 | 15.2 | 22/35 | 16 | 582 | 37 | 336 / 45 / 6 / 151 | 15.2 / 23.7 |
+
+Against the mean of the adjacent off passes (FPS median):
+
+| variant | adjacent off mean | variant | change |
+|---|---|---|---|
+| game1 1 | 51.8 (off 1, 2) | 51.0 | -1.4% |
+| game2 1 | 51.8 (off 1, 2) | 47.0 | -9.2% |
+| game2 2 | 44.5 (off 2, 3) | 44.2 | -0.6% |
+| game1 2 | 44.5 (off 2, 3) | 42.7 | -3.9% |
+| prep initiated | 46.0 (off 3, 4) | 47.2 | +2.7% |
+| render interactive | 46.0 (off 3, 4) | 51.3 | +11.6% (vs off 4 alone: +1.6%) |
+
+- The off passes themselves span 41.4-56.0 FPS (the F1 "off" pair differed by 9%; here 56.0 -> 47.5
+  -> 41.4 -> 50.5): the FPS drift in the session is larger than any effect measured, so ±10% means
+  nothing and only both-pass wins count.
+- **Game threads: no effect.** Boosting `main` + `GXRenderThread` (1) or also the job workers (2)
+  did not lower the main thread's CPU in the spikes (median main_cpu 14.2-16.3 ms vs 14.7-15.7 off)
+  nor the spike frame time (game 22.8-26.2 vs 22.7-25.6 ms). The unaccounted ~5 ms of a slow frame is
+  not the main thread being scheduled late or its job workers running on E cores.
+- **Prep initiated:** +2.7%, under the 3% bar, one pass.
+- **Render interactive:** the best number (+11.6% over the mean of off 3 and 4, windows < 57 23 vs
+  26.5, fewer spikes and > 50 ms), but one pass only, and against its nearest off (off 4) just +1.6%:
+  the gain is mostly the drift between off 3 and off 4. It is not an AC winner by the rule (both
+  passes needed, +3% each).
+- **Decision:** no default changes. No variant wins on AC. Candidate for a repeat: `BB_RENDER_QOS=
+  interactive`; battery check pending (needs the user to unplug the Mac), and a second AC pass would
+  be needed for it to meet the rule.
+
+### 2026-12-08: the route's late slowdown is memory pressure, not faults or core class (M5, 16 GB)
+
+Same route passes as the sections above (`tools/m5_pass.sh`, default switches). Every pass runs
+the first ~10 Frame stats windows at a steady 60; after that each pass of a session is slower than
+the one before (off passes 56.0 → 47.5 → 41.4 → 50.5 FPS median), with thermal state only 0-1.
+In route windows 12-19 the spikes' main-thread CPU (12.7-14.3 ms) and fault wait (3.8-4.7 ms) stay
+the same from pass to pass while the game interval grows (20.7 → 25.0 ms): the main thread waits
+longer off CPU on something that is neither a relayed GPU fault nor CPU work.
+
+Memory during a route pass (`vm_stat 5`, `footprint` every 10 s; Brave and the Claude app open,
+~4.4 GB resident between them):
+
+- Free memory ~130 MB for the whole pass; the compressor holds ~4.4 GB; while moving through the
+  city the kernel decompresses 60-270 MB/s and compresses up to 800 MB/s during the load; swap in
+  use rose 1.8 → 2.5 GB over three passes.
+- bb-probe: footprint 3.2 GB (3.1 GB "Untagged" = guest memory the game wrote), resident only
+  ~0.4-0.7 GB: ~2.7 GB of the game's own memory sits compressed or swapped while it plays.
+- bbgpu-host: footprint 4.9 GB, resident ~1.0 GB: __GUESTRSV 1.7 GB (its view of guest memory),
+  graphics 2.1 GB (owned unmapped 1.27 GB + IOAccelerator 0.84 GB), Malloc Large 0.7 GB.
+
+So on a 16 GB Mac with a browser open the game runs with most of its memory compressed, and the
+threads that touch it wait for decompression and swap. That grows over a session (swap fills),
+which matches both the pass-to-pass drift and the user's 12-minute play (49 FPS median). F1 and
+thread QoS cannot help with that. Next: measure with more free memory (other apps closed), then
+reduce the game's footprint (what the host's Malloc Large and owned graphics memory hold, whether
+__GUESTRSV is shared pages or a second copy).
+
+Confirmed the same night with the other apps closed (Brave quit; the Claude app left open; swap
+in use 2.5 → 1.3 GB before the passes), two route passes, 90 s apart:
+
+| run | FPS median | lowest | windows < 57 | < 50 | spikes | > 50 ms | decompression |
+|---|---|---|---|---|---|---|---|
+| Brave open (qos-off-1..4, foot-route2) | 41.4-56.0 | 31.8-40.6 | 16-26 | 9-17 | 503-596 | 12-19 | ~100 MB/s |
+| apps closed, pass 1 | 59.9 | 53.5 | 3/29 | 0 | 209 | 10 | 35 MB/s |
+| apps closed, pass 2 | 59.8 | 43.0 | 8/30 | 2 | 271 | 13 | 23 MB/s |
+
+The late part of the route holds 60 with memory free (pass 1: every window from 4 on at 59-60).
+Memory pressure is the main cause of the dips on the 16 GB M5; relayed faults and core class are
+secondary. User advice now: quit browsers and other large apps before playing. Port work: cut the
+game's footprint (host Malloc Large 0.7 GB, owned graphics 1.3 GB, __GUESTRSV 1.7 GB: shared or a
+second copy?) so it fits next to a browser.
+
+## 2026-12-08: memory accounting on the 16 GB M5 (Milestone 0)
+
+Plan `docs/superpowers/plans/2026-12-08-m5-memory-footprint.md`, Task 5. Route passes
+(`tools/m5_pass.sh <name> route`, 1080p MetalFX Performance, 60 cap), 90 s apart, browser closed,
+the Claude app open. `BALLAST_GB=N` runs `tools/mem_ballast` (N GB, half-random pages, 1/64
+rewritten each second) beside the game. Each pass's GPU host printed a `Memory:` line per 5 s
+window (`host/bbgpu_memory.h`), summarized by `tools/stall_report.py`.
+
+| pass | FPS median | lowest | windows < 57 | < 50 | spikes | compressor peak | swap peak | decompression peak | quietest / busiest quarter FPS |
+|---|---|---|---|---|---|---|---|---|---|
+| no ballast 1 | 59.8 | 55.6 | 1/29 | 0 | 241 | 3.8 GB | 1.1 GB | 154 MB/s | 60.0 / 59.6 |
+| 3 GB 1 | 59.8 | 53.6 | 2/29 | 0 | 201 | 5.1 GB | 2.1 GB | 297 MB/s | 59.8 / 59.7 |
+| 3 GB 2 | 59.5 | 55.0 | 2/29 | 0 | 267 | 5.0 GB | 2.0 GB | 262 MB/s | 59.6 / 59.5 |
+| no ballast 2 | 59.6 | 54.9 | 5/29 | 0 | 322 | 2.2 GB | 1.9 GB | 90 MB/s | 59.8 / 59.7 |
+| 4 GB 1 | 59.8 | 45.2 | 5/29 | 1 | 282 | 5.2 GB | 2.6 GB | 301 MB/s | 57.7 / 59.3 |
+| 4 GB 2 | 59.8 | 43.9 | 8/30 | 3 | 326 | 5.1 GB | 2.4 GB | 258 MB/s | 59.9 / 59.4 |
+| 5 GB 1 | 58.3 | 38.9 | 12/31 | 5 | 455 | 5.0 GB | 3.9 GB | 309 MB/s | 57.8 / 54.4 |
+| 5 GB 2 | 58.4 | 42.0 | 13/31 | 6 | 439 | 5.0 GB | 2.9 GB | 255 MB/s | 53.5 / 59.4 |
+
+- **Reference ballast: 5 GB.** 3 GB does not reproduce the browser case (the compressor absorbs
+  it: 5 GB compressed, decompression up to ~300 MB/s, FPS unchanged); 4 GB starts to dip; 5 GB
+  gives more than 10 windows under 57 in both passes (lows 39-42), milder than Brave was (median
+  41-56) but the same shape. The compressor tops out near 5 GB in every ballast pass; what grows
+  with the ballast is swap (2.0 → 2.5 → 3-3.9 GB), so swap-in, not decompression alone, is what
+  slows the game: the decompression-vs-FPS quarters do not separate consistently.
+- **Guest memory is shared, not copied.** The host's guest-range regions are 100% shared in
+  every pass (`guest view X GB (X shared)`, Mach named entry = `SM_TRUESHARED`): `footprint`
+  counts `__GUESTRSV` twice; there is no second copy to remove.
+- **Owners at the peak (no ballast):** game 3.4 GB footprint; host 5.0 GB: resident buffers
+  3.45 GB (constant from the start: the guest arena and tables), images (collector usage)
+  2.0 GB, malloc 0.85 GB, guest view 1.0-2.2 GB (shared). The collector evicted nothing in any
+  pass (0 images freed): its marks sit at 3.8 / 4.4 / 4.8 GB, above what the route uses.
+- Sampling the Memory line costs 10-20 ms (the guest-range region walk), so it runs on a
+  background queue, not on the Frame stats thread.
+
+User session with 0.5.17-mem0 (2026-12-08 11:13, ~34 minutes of play, browser and the Claude app
+open, 1080p MetalFX Performance, 60 cap, fixed timing; `tools/stall_report.py` on the session
+log): 411 windows, FPS median 58.0, lowest 35.2, 176 under 57, 81 under 50; 86% of spikes are
+fault waits. The session split in sixths:
+
+| minutes | FPS median | windows < 57 | images peak | host footprint peak | swap peak | decompression median |
+|---|---|---|---|---|---|---|
+| 0-6 | 60.0 | 2 | 2.01 GB | 4.8 GB | 1.1 GB | 24 MB/s |
+| 6-11 | 59.8 | 13 | 2.50 GB | 5.5 GB | 1.3 GB | 18 MB/s |
+| 11-17 | 54.6 | 41 | 2.76 GB | 5.8 GB | 1.6 GB | 20 MB/s |
+| 17-23 | 53.5 | 47 | 2.77 GB | 5.8 GB | 2.6 GB | 15 MB/s |
+| 23-28 | 55.0 | 41 | 3.19 GB | 6.5 GB | 2.6 GB | 34 MB/s |
+| 28-34 | 57.4 | 32 | 3.41 GB | 6.9 GB | 3.1 GB | 58 MB/s |
+
+The texture cache grows all session (2.0 → 3.4 GB) and never evicts (0 images freed: the marks
+are 3822 / 4368 / 4805 MiB), taking the host from 4.8 to 6.9 GB while swap grows 1.1 → 3.1 GB and
+the FPS falls after minute ~11. Windows with the most decompression (top quarter, ≥ 58 MB/s)
+have a median of 55.2 FPS, the quietest quarter (≤ 11 MB/s) 58.6. The buffers stay at 3.45 GB
+and the game's footprint at 3.3 GB. This is the case Milestone 1's image cap targets: a real
+session needs ~1.4 GB more image memory than the route (2.0 GB), all of it areas left behind.
+
+## 2026-12-08: image-cap A/B stopped: the M5 Air slows down as it heats (Milestone 1, Task 8)
+
+Round 1 of the image-cap A/B (route, 5 GB ballast, 90 s between passes, build f1b47b2) was
+stopped after 7 of 10 passes: the reference got slower pass after pass whatever the variant,
+with the memory state unchanged (swap ~2 GB, ~0.13 GB free in every pass).
+
+| pass (in order) | FPS median | windows < 57 | GPU thread us/draw | GPU busy ms/frame | images evicted |
+|---|---|---|---|---|---|
+| ref-1 | 59.7 | 2 | 5.99 | 12.7 | 0 |
+| cap 2048 MiB | 59.1 | 10 | 8.16 | 13.3 | 7269 |
+| cap 2560 MiB | 57.0 | 16 | 9.50 | 13.9 | 2031 |
+| ref-2 | 54.1 | 20 | 9.34 | 14.0 | 0 |
+| cap 3072 MiB (never reached) | 53.5 | 21 | 9.87 | 14.2 | 0 |
+| cap 2048 MiB | 45.7 | 29 | 9.27 | 14.4 | 6325 |
+| ref-3 | 42.6 | 30 | 9.29 | 15.0 | 0 |
+| ref after 20 min idle | 59.9 | 4 | 5.85 | 13.2 | 0 |
+
+- The GPU thread's CPU cost per draw rose ~55% and the GPU's time per frame ~18% over 35
+  minutes of back-to-back passes; after 20 minutes idle the same pass, with the same ballast
+  and swap, was back to 59.9 FPS and 5.85 us/draw. Within that one cooled pass us/draw still
+  climbs from ~4.6 (minutes 1-3) to 5.8-6.5 (last minute), where FPS drops to 55. Reading:
+  the fanless Air throttles under sustained load (not yet confirmed with powermetrics, which
+  needs sudo). 90 s between passes is far too short for A/B passes on this Mac.
+- The user's 34-minute mem0 session shows the same climb (us/draw ~5 at minutes 3-6, 8.3-8.6
+  from minute 16 on, FPS median 54-55 there), so heat, not only memory, explains the drops to
+  40-50 FPS in long sessions.
+- Image caps: 2048 and 2560 MiB evicted thousands of images and showed no gain in these
+  (drifting) passes; 3072 MiB is never reached on the route (images peak ~2.0 GB).
+- Also seen during the passes: `spotlightknowledged.updater` bursts at 110-137% CPU,
+  `mediaanalysisd` at ~200% during the idle wait, another Claude Code session compiling Swift.
+- Next: confirm throttling (powermetrics) and find what burns CPU/GPU time per frame (spin
+  waits, per-draw cost), then redo any A/B with long cool-downs or short interleaved passes.
+
+### CPU time per thread on the cooled route (2026-12-08, pass mem1-cpu-1)
+
+Route, 5 GB ballast, after 20 minutes idle: FPS median 59.8, 2 windows under 57. Per-thread CPU
+from `proc_pidinfo(PROC_PIDTHREADINFO)` every 5 s (read-only, no signals), gameplay window,
+in % of one core:
+
+- Game (bb-probe, Rosetta): 204% in all. Main thread 92%, GXWorker 1-5 8% each (41%), Havok
+  workers 23%, CSChrThread 17%, GXRenderThread 7%, bb:GpuProtect 6%, PostProcess 7%.
+- GPU host: 174% in all. bb:DrawRec 44%, bb:MtlRecorder 34%, GpuCommandProcessor 32%,
+  bb:DrawPrep0-4 6.4% each (32%), unnamed (Metal/MoltenVK) 25%, bb:DrawScan 4%.
+- So about 3.8 cores busy plus the GPU 77% busy (12.9 ms of 16.7) for 60 FPS. Spin waits on
+  the host (recorder 20 us, draw pipe stage B 50 us on this 10-core Mac, fault pickup) and five
+  draw-prep workers are the candidates for cutting CPU power; the GPU's share needs powermetrics.
+
+### Power per variant on the route (2026-12-08, passes pow1-*)
+
+`powermetrics --samplers cpu_power,gpu_power,thermal -i 5000` (run by the user) while
+`out/perf/pow1.sh` ran 9 route passes without ballast, interleaved, 4 minutes apart. Window per
+pass: 45 s after start to 10 s before the end.
+
+| pass | CPU W | GPU W | S-cluster MHz | thermal samples N/M/H | FPS median | windows < 57 | us/draw |
+|---|---|---|---|---|---|---|---|
+| ref-1 | 12.06 | 2.52 | 3821 | 13/7/1 | 60.0 | 1 | 5.53 |
+| spin0-1 (`BB_PIPE_SPIN_US=0`) | 10.03 | 2.50 | 3425 | 7/5/10 | 59.8 | 3 | 6.31 |
+| ultra-1 (no effect, see below) | 8.96 | 2.76 | 2966 | 6/4/12 | 59.7 | 8 | 7.02 |
+| nopipe-1 (`BB_DRAW_PIPE=0`) | 7.85 | 2.48 | 2846 | 5/4/15 | 58.6 | 10 | 13.95 |
+| ref-2 | 7.54 | 2.59 | 2603 | 4/4/16 | 59.5 | 10 | 7.53 |
+| nopipe-2 | 7.33 | 2.38 | 2727 | 4/4/16 | 58.6 | 11 | 14.93 |
+| ultra-2 | 7.56 | 2.29 | 2686 | 4/4/16 | 59.7 | 10 | 7.61 |
+| spin0-2 | 7.13 | 2.59 | 2506 | 4/4/16 | 59.3 | 11 | 7.88 |
+| ref-3 | 6.86 | 2.46 | 2435 | 3/4/17 | 59.0 | 11 | 7.78 |
+
+- **Four minutes do not cool the Air.** Pressure is back to Nominal in every gap (idle 0.05 W),
+  but the chassis stays warm: the first pass reached Moderate after 114 s and Heavy after 149 s;
+  from the fifth pass on, Moderate after 65 s and Heavy after 85 s. The pass means above mostly
+  track that drift, not the variants.
+- **Split by thermal level, the picture is clear.** While Nominal (after the first 45 s), every
+  pass drew 12.1-12.6 W of CPU, whatever the variant. Under Heavy, macOS holds the CPU to
+  4.3-5 W (9.4 W only in ref-1's single Heavy sample), S-cluster about 2.4 GHz. The GPU stays
+  at 2.3-2.8 W and about 800 MHz throughout: the CPU is three quarters of the power.
+- **Under Heavy the route still runs at a median of 59.0-59.5**, with about 11 windows under 57
+  instead of 1, CPU time per draw 7.8 us instead of 5.5, and the game's CPU time per frame
+  (`game_cpu_ms` in the CSV) up from 16.1 ms to 30.0 ms. The game fits in about 5 W of CPU; the
+  12.4 W it draws while cool mostly buys clock speed it doesn't need at a 60 cap, and that heat
+  is what triggers the clamp.
+- **Spin waits are not a lever:** spin 0 drew 12.50 and 12.30 W while Nominal (refs 12.36-12.56).
+- **The draw pipe stays on:** off saves nothing measurable and doubles CPU time per draw
+  (13.95 and 14.93 us), with FPS medians of 58.6.
+- **`BB_UPSCALE_PRESET=4` did nothing:** both ultra passes rendered 960x540 like the refs
+  (`Patches: scene 960x540`; the scene size comes from the ini's preset through the patches).
+  The two ultra passes are effectively more references. GPU power is only about 2.5 W anyway, so
+  a lower render size can give the CPU about 1 W at most.
+- Next: measure in the hot steady state (a long soak, not cold passes) and test what lowers the
+  clock while cool: macOS Low Power Mode, and a lower QoS for game threads (`BB_GAME_QOS`).
+
+### Hot steady state and Low Power Mode (2026-12-08, passes pow2-*, pow3-*)
+
+Same powermetrics recording. Block 1 (`out/perf/pow2.sh`): 3 discarded warm-up route passes,
+then 7 interleaved passes 30 s apart so the Air stays hot. Block 2 (`out/perf/pow3.sh`): the user
+turned on Low Power Mode (`pmset -g`: `lowpowermode 1`) right after block 1, 2 passes.
+`tools/m5_pass.sh` now takes `PRESET=N` for the ini's preset (the env override does not reach the
+scene size).
+
+| pass | CPU W | GPU W | S-cluster MHz | GPU MHz | thermal | FPS median | windows < 57 | us/draw | gpu_ms | game_cpu_ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| warm-1 | 9.45 | 2.44 | 3228 | 750 | N/M/H 7/4/12 | 59.8 | 3 | 6.79 | | |
+| warm-2 | 3.58 | 1.99 | 1624 | 782 | H 25 | 56.0 | 18 | 9.56 | | |
+| warm-3 | 3.23 | 1.75 | 1542 | 737 | M/H 2/24 | 52.0 | 24 | 9.80 | | |
+| ref-1 | 3.07 | 1.73 | 1492 | 736 | M/H 3/24 | 51.8 | 24 | 9.94 | 15.39 | 38.25 |
+| rqos-1 (`BB_RENDER_QOS=utility`) | 3.06 | 1.57 | 1528 | 721 | M/H 3/28 | 43.4 | 30 | 10.23 | | |
+| pre4-1 (preset 4, scene 640x360) | 3.48 | 1.23 | 1612 | 587 | M/H 3/23 | 51.0 | 24 | 9.83 | 15.45 | 40.47 |
+| ref-2 | 2.69 | 1.80 | 1410 | 774 | M/H 3/22 | 54.0 | 24 | 10.62 | 14.39 | 32.04 |
+| pre4-2 | 3.28 | 1.22 | 1556 | 583 | M/H 3/21 | 55.8 | 18 | 10.06 | 14.40 | 33.29 |
+| rqos-2 | 2.82 | 1.66 | 1453 | 758 | M/H 3/25 | 48.8 | 28 | 10.64 | | |
+| ref-3 | 2.68 | 1.80 | 1410 | 775 | M/H 3/23 | 53.3 | 24 | 10.63 | 14.53 | 33.24 |
+| lpm-1 (Low Power Mode) | 1.54 | 1.70 | 1310 | 843 | N 32 | 46.1 | 37 | 10.90 | 15.00 | 31.37 |
+| lpm-2 | 1.55 | 1.69 | 1309 | 831 | N 32 | 46.2 | 38 | 10.95 | 14.85 | 31.67 |
+
+- **This is the state players live in.** After about 10 minutes of play the Air holds the whole
+  package to about 4.5 W (14.5 W cool), the P-cores near 1.4 GHz, and the route runs at a median
+  of 52-54 FPS with 24 of about 30 windows under 57: what the user reports from real sessions.
+  Cold passes overstate the Air by about 6 FPS.
+- **Lower QoS for the render threads hurts:** 43.4 and 48.8. Rejected.
+- **Preset 4 is a small, inconsistent gain:** the GPU gives up about 0.55 W, the CPU takes it
+  (S-cluster +100-150 MHz), FPS 51.0 and 55.8 against refs of 51.8-54.0. `gpu_ms` does not drop
+  (14.4-15.5 ms either way), so a smaller scene is not where the GPU time goes.
+- **Low Power Mode keeps the Air cool but is slower:** always Nominal at 3.2 W, P-cores capped at
+  1.3 GHz, median 46. It removes the heat, not the shortfall.
+- So the Air's sustained budget runs this route at about 53 FPS. Holding 60 there needs roughly
+  12% fewer CPU cycles on the critical path per frame (CPU time per draw rose from 5.5 to
+  10.6 us with the clock), or that much less power spent off the critical path. Power levers
+  that only move watts (spin, QoS, scene size, Low Power Mode) don't get there.

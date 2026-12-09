@@ -720,19 +720,28 @@ static void test_audio_downmix(void) {
     assert(runtime_audio_lead_frames_for_test(512,1024,200)==9600);
 }
 
-extern int runtime_thread_qos_boosted(const char *name,int prio);
-/* The QoS boost is for FMOD's threads only: the game's job workers share the 256 band. */
+extern int runtime_thread_qos_boosted(const char *name,int prio,int game_threads);
+/* The QoS boost is for FMOD's threads only (the game's job workers share the 256 band), plus the
+ * game's main and GXRenderThread when BB_GAME_QOS=1, and its EzWorkPool job workers at 2. */
 static void test_thread_qos_rule(void) {
-    assert(runtime_thread_qos_boosted("FMOD mixer thread",256));
-    assert(runtime_thread_qos_boosted("FMOD stream thread",265));
-    assert(runtime_thread_qos_boosted("FMOD AudioOut",1));
-    assert(runtime_thread_qos_boosted("FMOD file thread",320));
-    assert(!runtime_thread_qos_boosted("EzWorkPool_Type0",256));
-    assert(!runtime_thread_qos_boosted("FMOD mixer thread",321));
-    assert(!runtime_thread_qos_boosted("FMOD mixer thread",700));
-    assert(!runtime_thread_qos_boosted("FMOD mixer thread",0));
-    assert(!runtime_thread_qos_boosted("",256));
-    assert(!runtime_thread_qos_boosted(NULL,256));
+    assert(runtime_thread_qos_boosted("FMOD mixer thread",256,0));
+    assert(runtime_thread_qos_boosted("FMOD stream thread",265,0));
+    assert(runtime_thread_qos_boosted("FMOD AudioOut",1,0));
+    assert(runtime_thread_qos_boosted("FMOD file thread",320,0));
+    assert(!runtime_thread_qos_boosted("EzWorkPool_Type0",256,0));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",321,0));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",700,0));
+    assert(!runtime_thread_qos_boosted("FMOD mixer thread",0,0));
+    assert(!runtime_thread_qos_boosted("",256,0));
+    assert(!runtime_thread_qos_boosted(NULL,256,0));
+    assert(!runtime_thread_qos_boosted("main",0,0));
+    assert(!runtime_thread_qos_boosted("GXRenderThread",700,0));
+    assert(runtime_thread_qos_boosted("main",0,1));
+    assert(runtime_thread_qos_boosted("GXRenderThread",700,1));
+    assert(!runtime_thread_qos_boosted("EzWorkPool_Type0",256,1));
+    assert(!runtime_thread_qos_boosted(NULL,0,1));
+    assert(runtime_thread_qos_boosted("EzWorkPool_Type0",256,2));
+    assert(runtime_thread_qos_boosted("main",0,2));
 }
 
 int main(int argc,char **argv) {

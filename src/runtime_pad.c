@@ -13,6 +13,7 @@
 #include "runtime.h"
 #include "gpu/bbgpu.h"
 #include "runtime_bindings.h"
+#include "runtime_mouse_camera.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,10 +106,80 @@ static SDL_Gamepad *current_gamepad(void) {
 }
 static int mouse_look_active(void);
 static uint32_t mouse_inputs(void);
-/* A stick axis from two opposite keys: neutral 128, `reach` towards the held side (both: 127). */
-static uint8_t key_axis(int negative, int positive, int reach) {
-    const int v=128-(negative ? reach : 0)+(positive ? (reach>127 ? 127 : reach) : 0);
-    return (uint8_t)(v<0 ? 0 : v>255 ? 255 : v);
+/* Keyboard sticks (bbport.ini stick_ keys, runtime_bindings.h). The movement and camera keys give
+ * each axis -127, 0 or +127; these turn that into what a thumbstick would send, so a keyboard
+ * sprint survives direction changes. Ported from Supermedo/bloodborne_pc a147eb8, 576514c, 4b930b1. */
+
+/* stick_socd: one axis from its two keys. With last_wins, both held give the one pressed most
+ * recently ("snap tap"), so rolling from A to D never sums to a neutral stick that ends a sprint;
+ * otherwise they cancel out. `*_since` is when each side became active (0 = not active). */
+typedef struct { uint64_t minus_since, plus_since; } AxisPairState;
+static AxisPairState axis_pairs[4]; /* left x, left y, right x, right y */
+static int resolve_axis_pair(AxisPairState *s, int minus, int plus, int last_wins, uint64_t now) {
+    if (minus) { if (!s->minus_since) s->minus_since=now; } else s->minus_since=0;
+    if (plus) { if (!s->plus_since) s->plus_since=now; } else s->plus_since=0;
+    const int m=minus ? -127 : 0, p=plus ? 127 : 0;
+    if (last_wins && minus && plus) {
+        if (s->plus_since>s->minus_since) return p;
+        if (s->minus_since>s->plus_since) return m;
+    }
+    return m+p; /* one side only, or both pressed in the same sample */
+}
+
+/* stick_release_delay_ms: when the left stick's keys are all released, keep the last direction
+ * this long, so letting go of one key just before pressing the next one is not a neutral read.
+ * Any new direction replaces it at once. */
+typedef struct { int x, y; uint64_t active_at; } StickReleaseState;
+static StickReleaseState left_release;
+static void hold_stick_on_release(StickReleaseState *s, int *x, int *y, int delay_ms, uint64_t now) {
+    if (*x || *y) { s->x=*x; s->y=*y; s->active_at=now; return; }
+    if (delay_ms>0 && (s->x || s->y) && now-s->active_at<(uint64_t)delay_ms*1000u) { *x=s->x; *y=s->y; return; }
+    s->x=s->y=0;
+}
+
+/* stick_circular / stick_turn_rate: the game picks walk or run by the larger axis (a square gate)
+ * and ends a sprint when the stick's direction moves 45 degrees or more between two reads, while
+ * the same turn in steps keeps it (measured by cassioKenji, bloodborne_pc PR #74). So the stick
+ * stays on the square (the larger axis is 127 at every angle) unless `circular` puts it on the
+ * round gate, and with a turn rate no read turns more than STICK_MAX_STEP. A half turn (A <-> D,
+ * W <-> S) has no shortest way round: it goes through forward, or through the right when both
+ * ways are sideways. The angle starts from the pressed direction whenever the stick was neutral. */
+#define STICK_PI 3.14159265358979323846
+#define STICK_MAX_STEP (30.0*STICK_PI/180.0)
+#define STICK_HALF_TURN (170.0*STICK_PI/180.0)
+typedef struct { double angle; uint64_t at; int active; } StickShapeState;
+static StickShapeState left_shape;
+static void shape_digital_stick(StickShapeState *s, int *x, int *y, int circular, int turn_rate, uint64_t now) {
+    if (!*x && !*y) { s->active=0; return; }
+    const double target=atan2((double)*y,(double)*x);
+    if (turn_rate>0 && s->active) {
+        const double diff=fmod(target-s->angle+3.0*STICK_PI,2.0*STICK_PI)-STICK_PI; /* shortest way round */
+        const double step=fmin(turn_rate*STICK_PI/180.0*(double)(now-s->at)/1e6,STICK_MAX_STEP);
+        double dir=diff>0 ? 1.0 : -1.0;
+        if (fabs(diff)>STICK_HALF_TURN) {
+            /* Half way round counter-clockwise is angle+pi/2; forward is y < 0. */
+            const double hy=sin(s->angle+STICK_PI/2.0), hx=cos(s->angle+STICK_PI/2.0);
+            dir=hy<-1e-9 ? 1.0 : hy>1e-9 ? -1.0 : hx>0 ? 1.0 : -1.0;
+        }
+        if (fabs(diff)<=step) s->angle=target;
+        else s->angle=atan2(sin(s->angle+dir*step),cos(s->angle+dir*step));
+    } else {
+        s->angle=target;
+    }
+    s->active=1; s->at=now;
+    if (!circular && turn_rate<=0) return; /* off: the raw square values */
+    const double c=cos(s->angle), sn=sin(s->angle);
+    const double k=circular ? 127.0 : 127.0/fmax(fabs(c),fabs(sn)); /* square: the larger axis is 127 */
+    const int ox=(int)lround(c*k), oy=(int)lround(sn*k);
+    *x=ox<-127 ? -127 : ox>127 ? 127 : ox;
+    *y=oy<-127 ? -127 : oy>127 ? 127 : oy;
+}
+
+/* A signed key axis (-127..127) as the pad's byte: neutral 128, full 0 / 255, half (walk) 64 / 192. */
+static uint8_t key_axis(int v, int walk) {
+    const double f=v/127.0*(walk ? 0.5 : 1.0);
+    const long out=lround(128.0+f*(f<0 ? 128.0 : 127.0));
+    return (uint8_t)(out<0 ? 0 : out>255 ? 255 : out);
 }
 /* The controller's buttons (bit per PAD_* button) and triggers as the game sees them, after
  * bbport.ini bind_pad_ keys (runtime_bindings.c). A trigger counts as pressed past 30 and keeps
@@ -220,12 +291,25 @@ static void sample_devices(PadData *d) {
     if (HELD(BIND_TOUCH_RIGHT)) touch_click(d,1);
     if (HELD(BIND_L2)) d->l2=255;
     if (HELD(BIND_R2)) d->r2=255;
-    /* Walk: the movement keys push the stick half way (full deflection always runs). */
-    const int reach=HELD(BIND_WALK) ? 64 : 128;
-    if (HELD(BIND_MOVE_LEFT) || HELD(BIND_MOVE_RIGHT))
-        d->left_x=key_axis(HELD(BIND_MOVE_LEFT),HELD(BIND_MOVE_RIGHT),reach);
-    if (HELD(BIND_MOVE_FORWARD) || HELD(BIND_MOVE_BACK))
-        d->left_y=key_axis(HELD(BIND_MOVE_FORWARD),HELD(BIND_MOVE_BACK),reach);
+    /* Movement keys: opposite keys, a brief hold after release and the turn steps (stick_ keys);
+     * they take the left stick only while they give a direction. Walk pushes it half way (full
+     * deflection always runs). */
+    const BindStick *st=runtime_bindings_stick();
+    const uint64_t now=d->timestamp;
+    int lx=resolve_axis_pair(&axis_pairs[0],HELD(BIND_MOVE_LEFT),HELD(BIND_MOVE_RIGHT),st->socd_last,now);
+    int ly=resolve_axis_pair(&axis_pairs[1],HELD(BIND_MOVE_FORWARD),HELD(BIND_MOVE_BACK),st->socd_last,now);
+    hold_stick_on_release(&left_release,&lx,&ly,st->release_delay_ms,now);
+    shape_digital_stick(&left_shape,&lx,&ly,st->circular,st->turn_rate,now);
+    if (lx || ly) {
+        d->left_x=key_axis(lx,HELD(BIND_WALK));
+        d->left_y=key_axis(ly,HELD(BIND_WALK));
+    } else if (HELD(BIND_MOVE_LEFT) || HELD(BIND_MOVE_FORWARD)) {
+        /* stick_socd=neutral with both opposite keys held: a neutral read, as before */
+        if (HELD(BIND_MOVE_LEFT)) d->left_x=127;
+        if (HELD(BIND_MOVE_FORWARD)) d->left_y=127;
+    }
+    const int rx=resolve_axis_pair(&axis_pairs[2],HELD(BIND_CAMERA_LEFT),HELD(BIND_CAMERA_RIGHT),st->socd_last,now);
+    const int ry=resolve_axis_pair(&axis_pairs[3],HELD(BIND_CAMERA_UP),HELD(BIND_CAMERA_DOWN),st->socd_last,now);
     if (mouse_look_active() && runtime_bindings_camera_keys_dpad()) {
         /* The mouse has the camera, so the camera keys are the d-pad: menus scroll with them and
          * in game they switch weapons, tools and quick items. */
@@ -235,10 +319,8 @@ static void sample_devices(PadData *d) {
         if (HELD(BIND_CAMERA_RIGHT)) d->buttons|=BTN_RIGHT;
         return;
     }
-    if (HELD(BIND_CAMERA_LEFT) || HELD(BIND_CAMERA_RIGHT))
-        d->right_x=key_axis(HELD(BIND_CAMERA_LEFT),HELD(BIND_CAMERA_RIGHT),128);
-    if (HELD(BIND_CAMERA_UP) || HELD(BIND_CAMERA_DOWN))
-        d->right_y=key_axis(HELD(BIND_CAMERA_UP),HELD(BIND_CAMERA_DOWN),128);
+    if (HELD(BIND_CAMERA_LEFT) || HELD(BIND_CAMERA_RIGHT)) d->right_x=rx ? key_axis(rx,0) : 127;
+    if (HELD(BIND_CAMERA_UP) || HELD(BIND_CAMERA_DOWN)) d->right_y=ry ? key_axis(ry,0) : 127;
 #undef HELD
 }
 
@@ -301,10 +383,55 @@ static uint32_t mouse_inputs(void) {
     return 0;
 #endif
 }
+/* Lock-on target switching with the direct mouse camera, as in Dark Souls III on PC: while locked
+ * on the game turns the camera and the right stick only switches targets, with a flick. The
+ * motion is gathered (fading over ~150 ms, so slow drift does not add up), and once it passes
+ * bbport.ini mouse_lock_switch counts the stick is pushed fully that way for 100 ms, then left
+ * neutral for 250 ms so the game sees each flick on its own. The larger axis picks left/right or
+ * up/down. Returns 1 while it sends one (*x, *y: -127..127). Ported from Supermedo/bloodborne_pc
+ * dbf61f8. */
+typedef struct { double x, y; int flick_x, flick_y; uint64_t until_us, ready_us, at_us; } LockSwitch;
+static LockSwitch lock_switch;
+static int lock_switch_flick(LockSwitch *l, double dx, double dy, int threshold, uint64_t now, int *x, int *y) {
+    const double dt_ms=l->at_us && now>l->at_us ? (double)(now-l->at_us)/1000.0 : 0.0;
+    l->at_us=now;
+    const double fade=exp(-(dt_ms>100.0 ? 100.0 : dt_ms)/150.0);
+    l->x=l->x*fade+dx;
+    l->y=l->y*fade+dy;
+    if (now>=l->ready_us && (fabs(l->x)>=threshold || fabs(l->y)>=threshold)) {
+        const int horizontal=fabs(l->x)>=fabs(l->y);
+        l->flick_x=horizontal ? (l->x<0 ? -127 : 127) : 0;
+        l->flick_y=horizontal ? 0 : (l->y<0 ? -127 : 127);
+        l->until_us=now+100000;
+        l->ready_us=now+350000;
+        l->x=l->y=0.0;
+    }
+    if (now<l->until_us) { *x=l->flick_x; *y=l->flick_y; return 1; }
+    if (now<l->ready_us) l->x=l->y=0.0; /* no motion saved up meanwhile */
+    *x=*y=0;
+    return 0;
+}
+
 static void add_mouse(PadData *d) {
 #ifdef __APPLE__
     const BbGpuShared *s=pad_shared ? (const BbGpuShared *)pad_shared() : NULL;
     if (!s || !__atomic_load_n(&s->mouse_captured,__ATOMIC_ACQUIRE) || bbgpu_overlay_captures_input()) return;
+    /* The direct camera turns the camera itself (runtime_mouse_camera.c); locked on, the mouse
+     * switches targets instead. */
+    static int64_t seen_x, seen_y; static int seen;
+    const int64_t tx=__atomic_load_n(&s->mouse_x_q8,__ATOMIC_RELAXED), ty=__atomic_load_n(&s->mouse_y_q8,__ATOMIC_RELAXED);
+    const double mdx=seen ? (double)(tx-seen_x)/256.0 : 0.0, mdy=seen ? (double)(ty-seen_y)/256.0 : 0.0;
+    seen_x=tx; seen_y=ty; seen=1;
+    if (runtime_mouse_camera_active()) {
+        const int threshold=runtime_bindings_mouse_lock_switch();
+        if (!runtime_mouse_camera_locked_on() || threshold<=0) { lock_switch.x=lock_switch.y=0.0; return; }
+        int fx, fy;
+        if (lock_switch_flick(&lock_switch,mdx,mdy,threshold,now_us(),&fx,&fy)) {
+            d->right_x=key_axis(fx,0);
+            d->right_y=key_axis(fy,0);
+        }
+        return;
+    }
     const double vx=__atomic_load_n(&s->mouse_vx,__ATOMIC_RELAXED);
     const double vy=__atomic_load_n(&s->mouse_vy,__ATOMIC_RELAXED);
     const double speed=sqrt(vx*vx+vy*vy);
@@ -509,12 +636,15 @@ static void bench_sample(PadData *d) {
         if (now-pressed>=2500000) pressed=now;
         if (now-pressed<300000) d->buttons|=BTN_CROSS;
         break;
-    case 1: /* gameplay: heavy frames (over 1000 draws) for 2 s, never a second without one;
-               uncapped, light frames come in between */
-        if (bbgpu_bench_frame_draws()>1000) { heavy=now; if (!gameplay) gameplay=now; }
+    case 1: { /* gameplay: heavy frames (over BB_BENCH_MIN_DRAWS, default 1000 draws) for 2 s, never
+                 a second without one; uncapped, light frames come in between */
+        static long min_draws=-1;
+        if (min_draws<0) { const char *e=getenv("BB_BENCH_MIN_DRAWS"); min_draws=e && atol(e)>0 ? atol(e) : 1000; }
+        if (bbgpu_bench_frame_draws()>min_draws) { heavy=now; if (!gameplay) gameplay=now; }
         else if (now-heavy>1000000) gameplay=0;
         if (gameplay && now-gameplay>=2000000) { state=2; since=now; }
         break;
+    }
     case 2:
         if (now-since<3000000) break;
         state=3; since=now;

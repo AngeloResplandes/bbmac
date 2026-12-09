@@ -18,6 +18,12 @@ final class LauncherModel: ObservableObject {
     private var gameProcess: Process?
 
     @Published var settings = GameSettings()
+    /// This Mac (chip, GPU cores, memory), for the recommended settings.
+    let hardware = MacHardware.current()
+    @Published var showingRecommendation = false
+    @Published private(set) var recommendation: RecommendedProfile?
+    /// The sheet asks because the settings were made on another Mac.
+    @Published private(set) var recommendationForNewMac = false
     @Published var config = LaunchConfig()
     @Published private(set) var dataDir: URL
     @Published private(set) var gameProblem: String?
@@ -72,11 +78,16 @@ final class LauncherModel: ObservableObject {
             .sink { [weak self] _ in self?.displays = Self.connectedDisplays() }
     }
 
+    /// The display UUID string the game's `display` setting uses.
+    private static func displayUUID(_ screen: NSScreen) -> String? {
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, uuid) as String?
+    }
+
     private static func connectedDisplays() -> [GameDisplay] {
         NSScreen.screens.enumerated().compactMap { index, screen in
-            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
-                  let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
-                  let text = CFUUIDCreateString(nil, uuid) as String? else { return nil }
+            guard let text = displayUUID(screen) else { return nil }
             return GameDisplay(uuid: text, name: index == 0 ? "\(screen.localizedName) (main)" : screen.localizedName)
         }
     }
@@ -123,6 +134,19 @@ final class LauncherModel: ObservableObject {
         let exists = FileManager.default.fileExists(atPath: settingsURL.path)
         settingsFile = exists ? IniFile(contentsOf: settingsURL) : IniFile(text: GameSettings.newFileHeader)
         settings = GameSettings(ini: settingsFile)
+        switch RecommendationPrompt.decide(settingsExist: exists, saved: config.hardwareSignature, current: hardware.signature) {
+        case .applyNow:
+            makeRecommendation().apply(to: &settings)
+            config.hardwareSignature = hardware.signature
+            save()
+        case .recordOnly:
+            config.hardwareSignature = hardware.signature
+            save()
+        case .askNewMac:
+            showRecommendation(newMac: true)
+        case .none:
+            break
+        }
         benchmarkProblem = Benchmark.assetsProblem(layout.benchmarkAssets(env: env))
         refreshEnabledMods()
         checkGame()
@@ -150,6 +174,43 @@ final class LauncherModel: ObservableObject {
         } catch {
             exitMessage = "Could not save the settings: \(error.localizedDescription)"
         }
+    }
+
+    /// The size in pixels of the display the game opens on (settings.display, else the main
+    /// display); outputs larger than it are not recommended.
+    private var gameDisplaySize: PixelSize? {
+        let screen = NSScreen.screens.first { Self.displayUUID($0) == settings.display } ?? NSScreen.screens.first
+        return screen.map { PixelSize(Int($0.frame.width * $0.backingScaleFactor), Int($0.frame.height * $0.backingScaleFactor)) }
+    }
+
+    private func makeRecommendation() -> RecommendedProfile {
+        let runs = Benchmark.folder(home: URL(fileURLWithPath: NSHomeDirectory()))
+        return Recommendation.profile(for: hardware, display: gameDisplaySize,
+                                      benchmark: Recommendation.latestBenchmark(in: runs, for: hardware))
+    }
+
+    func showRecommendation(newMac: Bool = false) {
+        recommendation = makeRecommendation()
+        recommendationForNewMac = newMac
+        showingRecommendation = true
+    }
+
+    /// Apply in the sheet: the profile's fields only, saved at once (not while the game runs:
+    /// its menu writes bbport.ini too).
+    func applyRecommendation() {
+        guard !running, let recommendation else { return }
+        recommendation.apply(to: &settings)
+        config.hardwareSignature = hardware.signature
+        showingRecommendation = false
+        save()
+    }
+
+    /// Cancel / Keep My Settings: this Mac is now the settings' Mac, so it doesn't ask again.
+    func dismissRecommendation() {
+        showingRecommendation = false
+        guard !running else { return }
+        config.hardwareSignature = hardware.signature
+        save()
     }
 
     func checkGame() {

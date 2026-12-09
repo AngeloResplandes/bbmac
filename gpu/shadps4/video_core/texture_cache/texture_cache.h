@@ -409,6 +409,10 @@ private:
     u64 trigger_gc_memory = 0;
     u64 pressure_gc_memory = 0;
     u64 critical_gc_memory = 0;
+    int pressure_level = 0;       ///< bbport: the memory pressure level the marks follow
+    bool pressure_report = false; ///< bbport: report what the first collection under it freed
+    u64 pressure_used = 0;        ///< bbport: collector usage when that level arrived
+    u64 pressure_freed_from = 0;  ///< bbport: BbStats::gc_freed_images then
     u64 total_used_samplers = 0;
     u64 trigger_gc_samplers = 0;
     u64 pressure_gc_samplers = 0;

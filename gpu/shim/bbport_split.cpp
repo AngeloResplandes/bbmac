@@ -80,9 +80,11 @@ void InitRemote(BbGpuShared* shared) {
     // M4: the host's page protection requests, applied here and acknowledged in order.
     std::thread([] {
         Common::SetCurrentThreadName("bb:GpuProtect");
+        bbgpu_qos_apply_env("BB_FAULT_QOS", QOS_CLASS_UNSPECIFIED);
+        const u64 spin_ns = bbgpu_env_us_ns("BB_FAULT_SPIN_US");
         BbGpuShared* s = g_shared;
         for (;;) {
-            const BbGpuRecord* r = bbgpu_ring_peek(s, &s->protect, Second);
+            const BbGpuRecord* r = bbgpu_ring_peek_spin(s, &s->protect, Second, spin_ns);
             if (!r) {
                 if (!PeerAlive(s->host_pid)) {
                     PeerLost("GPU host");
@@ -133,7 +135,7 @@ bool RelayFault(u64 address, bool write) {
     const auto start = std::chrono::steady_clock::now();
     const int slot = bbgpu_reply_claim(g_shared);
     const BbGpuFault fault{{BBGPU_REC_FAULT, sizeof(BbGpuFault)}, address, static_cast<u32>(slot),
-                           write ? 1u : 0u};
+                           write ? 1u : 0u, bbgpu_now_ns()};
     {
         std::scoped_lock lock{g_fault_mutex};
         while (bbgpu_ring_push(g_shared, &g_shared->faults, &fault, Second) != 0) {
@@ -142,8 +144,9 @@ bool RelayFault(u64 address, bool write) {
             }
         }
     }
+    static const u64 spin_ns = bbgpu_env_us_ns("BB_FAULT_SPIN_US");
     s64 handled = 0;
-    while (bbgpu_reply_wait(g_shared, slot, &handled, Second) != 0) {
+    while (bbgpu_reply_wait_spin(g_shared, slot, &handled, Second, spin_ns) != 0) {
         if (!PeerAlive(g_shared->host_pid)) {
             PeerLost("GPU host");
         }

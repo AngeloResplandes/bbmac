@@ -1110,3 +1110,15 @@ Each item: what was done for now, what the refinement is, and where it lives.
   signing and notarisation (needs a paid Apple developer account; the game process needs the
   executable-memory entitlement under the hardened runtime); an app icon we may ship (the game's
   own icon cannot be bundled).
+
+- **Recommended settings, effects** (2026-12-07): the recommendation only sets resolution, upscaler,
+  quality and cap (docs/DESIGN_RECOMMENDED_SETTINGS.md). Measure each effect's GPU cost (SSAO, DOF,
+  motion blur, dynamic shadows) with the benchmark on a base chip, then let the lowest profiles turn
+  the expensive ones off. Also: calibrate the generation factors on an M1/M2/M3 base and Pro.
+- **Benchmark on a 60 Hz panel and in light scenes** (2026-12-07, M5 Air calibration runs): with
+  `BB_PRESENT_MODE=Immediate` on a 60 Hz panel, 1504 of 2065 throughput rows repeat the previous
+  `t_ms` with `frame_ms=0` (the presented timestamp only advances at vblank), so FrameMetrics' average
+  FPS and 1% low are wrong there (count rows over the pass's duration instead; GPU ms per row is
+  fine). And the gameplay detector (`runtime_pad.c` bench state 1: frames over 1000 draws) never fired
+  at a ~500-draw spot at 720p ("no gameplay 150 s after the start"): the city route always passes, an
+  arbitrary save may not. Lower the threshold or detect gameplay another way. (`BB_BENCH_MIN_DRAWS` overrides it for manual runs since 2026-12-07.)

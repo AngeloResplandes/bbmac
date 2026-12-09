@@ -10,6 +10,7 @@
 
 #include "bbport_threads.h"
 #include "bbport_toggles.h"
+#include "host/bbgpu_shared.h"
 #include "common/thread.h"
 #include "video_core/amdgpu/liverpool.h"
 #include "video_core/amdgpu/pm4_cmds.h"
@@ -303,7 +304,7 @@ void DrawPreparation::Collect() {
 
 void DrawPreparation::ScannerLoop(std::stop_token stop) {
     Common::SetCurrentThreadName("bb:DrawScan");
-    BbThreads::MakeBackground();
+    bbgpu_qos_apply_env("BB_PREP_QOS", QOS_CLASS_BACKGROUND); // BACKGROUND = MakeBackground's class
     std::unique_ptr<AmdGpu::Regs> regs;
     u64 checksum = 0;
     u64 next_seq = 0;
@@ -357,7 +358,7 @@ void DrawPreparation::ScannerLoop(std::stop_token stop) {
 
 void DrawPreparation::WorkerLoop(std::stop_token stop, u32 index) {
     Common::SetCurrentThreadName(("bb:DrawPrep" + std::to_string(index)).c_str());
-    BbThreads::MakeBackground();
+    bbgpu_qos_apply_env("BB_PREP_QOS", QOS_CLASS_BACKGROUND); // BACKGROUND = MakeBackground's class
     auto regs = std::make_unique<AmdGpu::Regs>();
     constexpr u64 NoPosition = ~0ull;
     u64 position = NoPosition; ///< `regs` holds the state at the start of this buffer

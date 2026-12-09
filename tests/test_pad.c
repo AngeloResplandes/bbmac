@@ -15,6 +15,8 @@ void bbgpu_bench_set_phase(uint32_t phase, const char *error) { (void)phase; (vo
 volatile int runtime_bench_map_opened;
 void runtime_mac_settings_pad(uint32_t *buttons) { (void)buttons; }
 int runtime_text_input_open(void) { return 0; }
+int runtime_mouse_camera_active(void) { return 0; }
+int runtime_mouse_camera_locked_on(void) { return 0; }
 uintptr_t runtime_lookup(const RuntimeExport *table, size_t count, const char *name) {
     (void)table; (void)count; (void)name;
     return 0;
@@ -46,9 +48,20 @@ static void write_file(const char *path, const char *text) {
 
 /* Bindings (runtime_bindings.c): the defaults play like 0.5.9, the ini rebinds, unbinds and
  * ignores what it cannot use; the walk key; camera keys as the d-pad under mouse look. */
+/* The keyboard sticks as before 0.5.18 (keys sum and jump, no release hold), for the layout checks. */
+#define LEGACY_STICKS "stick_socd=neutral\nstick_release_delay_ms=0\nstick_turn_rate=0\n"
+static void load_ini_text(const char *text) {
+    char path[]="/tmp/bbport-bindings-test-XXXXXX";
+    int fd=mkstemp(path);
+    assert(fd>=0);
+    close(fd);
+    write_file(path,text);
+    runtime_bindings_load(path);
+    unlink(path);
+}
 static void test_bindings(void) {
     use_keys=1;
-    runtime_bindings_load(NULL);
+    load_ini_text(LEGACY_STICKS);
     PadData d=PRESS(SDL_SCANCODE_W);
     assert(d.left_y==0 && d.left_x==128 && d.buttons==0);
     d=PRESS(SDL_SCANCODE_S,SDL_SCANCODE_D);
@@ -79,7 +92,8 @@ static void test_bindings(void) {
     assert(fd>=0);
     close(fd);
     write_file(path,"# comment\r\nupscaler=metalfx\r\nbind_cross = K , Mouse Left\r\nbind_dpad_down=\r\n"
-                    "bind_square=Left GUI,Bogus,g\r\nbind_r1=Wheel Up\r\nbind_walk=CapsLock\r\ncamera_keys_dpad=0\r\n");
+                    "bind_square=Left GUI,Bogus,g\r\nbind_r1=Wheel Up\r\nbind_walk=CapsLock\r\ncamera_keys_dpad=0\r\n"
+                    LEGACY_STICKS);
     runtime_bindings_load(path);
     d=PRESS(SDL_SCANCODE_K);
     assert(d.buttons==BTN_CROSS); /* K was the d-pad's down: now Cross, and down is unbound */
@@ -99,6 +113,101 @@ static void test_bindings(void) {
     runtime_bindings_load(NULL);
     memset(keys,0,sizeof keys);
     use_keys=0;
+}
+
+/* Keyboard sticks (stick_ keys; ported tests of Supermedo/bloodborne_pc a147eb8, 576514c, 4b930b1). */
+static void test_keyboard_sticks(void) {
+    /* Opposite keys: the last pressed wins, or (neutral) they cancel; same sample: they cancel. */
+    AxisPairState pair={0};
+    assert(resolve_axis_pair(&pair,1,0,1,1000)==-127);
+    assert(resolve_axis_pair(&pair,1,1,1,2000)==127);   /* D pressed after A */
+    assert(resolve_axis_pair(&pair,0,1,1,3000)==127);
+    assert(resolve_axis_pair(&pair,1,1,1,4000)==-127);  /* A pressed again after D */
+    assert(resolve_axis_pair(&pair,1,1,0,5000)==0);     /* neutral */
+    AxisPairState fresh={0};
+    assert(resolve_axis_pair(&fresh,1,1,1,6000)==0);    /* both in one sample */
+
+    /* Release hold: the direction stays for the delay, a new one replaces it at once. */
+    StickReleaseState rel={0};
+    int x=-127, y=0;
+    hold_stick_on_release(&rel,&x,&y,60,100000);
+    x=0; y=0; hold_stick_on_release(&rel,&x,&y,60,140000);
+    assert(x==-127 && y==0);
+    x=0; y=0; hold_stick_on_release(&rel,&x,&y,60,170000);
+    assert(x==0 && y==0);
+    x=0; y=0; hold_stick_on_release(&rel,&x,&y,0,170000);
+    assert(x==0 && y==0);
+
+    /* Turns: never more than 30 degrees a read, on the square gate (the larger axis 127). */
+    StickShapeState sh={0};
+    x=0; y=-127; shape_digital_stick(&sh,&x,&y,0,900,0);          /* W */
+    assert(x==0 && y==-127);
+    uint64_t t=0; double prev=atan2(-127.0,0.0); int reads=0;
+    do {
+        t+=16667; ++reads;                                          /* 60 Hz reads of W+A */
+        x=-127; y=-127; shape_digital_stick(&sh,&x,&y,0,900,t);
+        const double a=atan2((double)y,(double)x), turn=fabs(fmod(a-prev+3*STICK_PI,2*STICK_PI)-STICK_PI);
+        assert(turn<=STICK_MAX_STEP+1e-3);
+        assert(abs(x)==127 || abs(y)==127);
+        prev=a;
+    } while ((x!=-127 || y!=-127) && reads<20);
+    assert(x==-127 && y==-127 && reads>=2);                     /* 45 degrees: more than one read */
+    /* A half turn (D -> A) goes through forward (y < 0) in steps. */
+    StickShapeState half={0};
+    x=127; y=0; shape_digital_stick(&half,&x,&y,0,5000,0);
+    x=-127; y=0; shape_digital_stick(&half,&x,&y,0,5000,16667);
+    assert(y<0 && x>0);
+    /* Circular: a diagonal is on the circle. Off: the raw square. */
+    StickShapeState round_gate={0};
+    x=-127; y=-127; shape_digital_stick(&round_gate,&x,&y,1,0,0);
+    assert(x==-90 && y==-90);
+    StickShapeState off={0};
+    x=-127; y=-127; shape_digital_stick(&off,&x,&y,0,0,0);
+    assert(x==-127 && y==-127);
+
+    /* Through the pad with the defaults: A -> A+D -> D never reads neutral, and the ini keys. */
+    use_keys=1;
+    runtime_bindings_load(NULL);
+    const BindStick *st=runtime_bindings_stick();
+    assert(st->socd_last && st->release_delay_ms==60 && !st->circular && st->turn_rate==900);
+    PadData d=PRESS(SDL_SCANCODE_A);
+    assert(d.left_x==0);
+    d=PRESS(SDL_SCANCODE_A,SDL_SCANCODE_D);
+    assert(d.left_x!=128);
+    d=PRESS(SDL_SCANCODE_D);
+    assert(d.left_x!=128);
+    memset(keys,0,sizeof keys);
+    d=PRESS(SDL_SCANCODE_UNKNOWN);                                  /* released: held briefly */
+    assert(d.left_x!=128);
+    usleep(80000);
+    d=PRESS(SDL_SCANCODE_UNKNOWN);
+    assert(d.left_x==128 && d.left_y==128);
+    load_ini_text("stick_socd=neutral\nstick_release_delay_ms=250\nstick_circular=1\nstick_turn_rate=0\n");
+    assert(!st->socd_last && st->release_delay_ms==60 && st->circular && st->turn_rate==0); /* 250: default kept */
+    d=PRESS(SDL_SCANCODE_W,SDL_SCANCODE_A);
+    assert(d.left_x==37 && d.left_y==37);                            /* round gate: 90 of 127 */
+    runtime_bindings_load(NULL);
+    memset(keys,0,sizeof keys);
+    use_keys=0;
+}
+
+/* Lock-on switching with the direct camera (Supermedo/bloodborne_pc dbf61f8): a sweep past the
+ * threshold flicks the stick fully for 100 ms, then 250 ms neutral; slow drift fades away. */
+static void test_lock_switch(void) {
+    LockSwitch l={0};
+    int x, y;
+    assert(!lock_switch_flick(&l,30,5,60,1000000,&x,&y) && x==0 && y==0);
+    assert(lock_switch_flick(&l,40,-5,60,1010000,&x,&y) && x==127 && y==0);   /* 70 > 60: right */
+    assert(lock_switch_flick(&l,0,0,60,1100000,&x,&y) && x==127);              /* held 100 ms */
+    assert(!lock_switch_flick(&l,500,0,60,1120000,&x,&y) && x==0 && y==0);     /* then neutral */
+    assert(!lock_switch_flick(&l,0,0,60,1370000,&x,&y));                       /* nothing saved up */
+    assert(lock_switch_flick(&l,-10,-80,60,1380000,&x,&y) && x==0 && y==-127); /* larger axis: up */
+    LockSwitch drift={0};
+    for (uint64_t t=0;t<40;++t) assert(!lock_switch_flick(&drift,1,0,60,2000000+t*100000,&x,&y)); /* 10/s fades */
+    assert(runtime_bindings_mouse_lock_switch()==60 && !runtime_bindings_mouse_direct());
+    load_ini_text("mouse_camera=direct\nmouse_lock_switch=0\n");
+    assert(runtime_bindings_mouse_direct() && runtime_bindings_mouse_lock_switch()==0);
+    runtime_bindings_load(NULL);
 }
 
 /* The launcher's tables (launcher/Model/KeyCodes.swift, Bindings.swift) against SDL and
@@ -234,6 +343,8 @@ int main(void) {
     assert(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_GAMEPAD));
     assert(pad_init()==0 && pad_open(1,0,0,NULL)==1);
     test_bindings();
+    test_keyboard_sticks();
+    test_lock_switch();
     test_launcher_tables();
     PadData data;
     inject(path,"cross l3 touchpad_left");

@@ -79,6 +79,49 @@ like a PlayStation one, and misses paddles).
   `launcher/Model/Bindings.swift`; `tests/test_pad.c` checks its tables against the C ones and
   tests the mapping on SDL's virtual controller (`test_controller_remap`).
 
+## Keyboard sticks: sprint through direction changes (2026-12, ported from Supermedo/bloodborne_pc)
+
+The game ends a sprint when the left stick reads neutral or its direction jumps 45 degrees or more
+between two reads (measured by cassioKenji, bloodborne_pc PR #74). Keys alone did both: A+D summed
+to neutral, letting go of one key before pressing the next was a neutral read, and W -> W+A was a
+45-degree jump. `src/runtime_pad.c` now shapes the keyboard sticks (controller sticks are never
+touched), from these bbport.ini keys (`src/runtime_bindings.c`, no launcher controls yet):
+
+```ini
+stick_socd = last              # last (default): opposite keys held together give the newest one;
+                               # neutral: they cancel out, as before
+stick_release_delay_ms = 60    # 0..200: the left stick keeps its direction this long after release
+stick_circular = 0             # 1: W+A on the round gate (lower than the square's corner)
+stick_turn_rate = 900          # 0..5000 deg/s, steps of at most 30 degrees; 0: jumps
+```
+
+A half turn (A <-> D, W <-> S) goes round through forward. Tests: `tests/test_pad.c`
+(`test_keyboard_sticks`). Not yet checked in game: sprinting with A/D strafes and W -> W+A turns.
+
+## Direct mouse camera (2026-12, ported from Supermedo/bloodborne_pc)
+
+`mouse_camera = direct` in bbport.ini (launcher: Controls > Mouse > Turning > Direct (1:1)): the
+mouse turns the game's camera itself, 900 counts per radian times the sensitivity, with no stick
+dead zone, acceleration or smoothing. `src/runtime_mouse_camera.c` (game process):
+
+- The GPU host adds the mouse's motion to `mouse_x_q8` / `mouse_y_q8` in the shared block (version
+  13), with the sensitivity, vertical speed and inversion applied (`gpu/shim/bbport_mouse.cpp`).
+- The camera update (image offset 0x143ceaa, camera in r13) jumps to a stub that calls
+  `runtime_mouse_camera_apply(camera)` and then runs the two loads it replaced. Four of the update's
+  stores are skipped while the direct camera is active (cursor held, menu closed), as the PC does
+  with NOPs; otherwise they run, so a controller turns the camera as before.
+- Stubs live in two pages right after the image (probe.c allocates them; rel32 jumps), written
+  before the game starts. Every site is checked byte for byte; a mismatch logs and keeps the stick
+  mode. `BB_MOUSE_CAMERA=stick` turns it off for one launch.
+- Locked on (camera +0x154 == 1), the game drives the camera: the pad turns a sweep of
+  `mouse_lock_switch` counts (default 60, 0 off) into a 100 ms flick of the right stick, then
+  250 ms neutral (target switch, PC dbf61f8).
+- The monocular has its own angles (half speed), read through a pointer chain with
+  `mach_vm_read_overwrite`, so a stale pointer cannot crash the game.
+
+Tests: `tests/test_mouse_camera.c` runs the hooked sites on a stand-in image under Rosetta;
+`tests/test_pad.c` (`test_lock_switch`). Not yet checked in game.
+
 ## Not now
 
 Rebinding inside the in-game menu; keyboard glyphs in

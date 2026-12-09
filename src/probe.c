@@ -10,6 +10,7 @@
 #include "gpu/bbgpu.h"
 #include "gpu_process.h"
 #include "runtime_patch_guard.h"
+#include "runtime_mouse_camera.h"
 #include "loader_bounds.h"
 #if !defined(__x86_64__) || !defined(__GNUC__)
 #error This prototype requires x86-64 GCC or Clang.
@@ -862,7 +863,9 @@ int main(int argc, char **argv) {
             if (!executable) fail("native function is not executable");
         }
     }
-    image = allocate(round_page(size));
+    /* MOUSE_CAMERA_PAGES pages after the image: the direct mouse camera's hook stubs, which the
+     * game's code reaches with rel32 jumps (runtime_mouse_camera.c). */
+    image = allocate(round_page(size) + MOUSE_CAMERA_PAGES * page_size);
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
     runtime_sampler_init(image, size);
@@ -958,6 +961,7 @@ int main(int argc, char **argv) {
     runtime_install_exit_menu(image, size);
     runtime_install_context_lock(image, size);
     runtime_install_render_guard(image, size);
+    runtime_install_mouse_camera(image, size, image + round_page(size), MOUSE_CAMERA_PAGES * page_size);
     protect(thunks, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

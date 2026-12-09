@@ -128,6 +128,9 @@ struct GameSettings: Equatable {
     var mouseSensitivity = 1.0
     var mouseVertical = 1.0
     var mouseInvertY = false
+    /// bbport.ini mouse_camera=direct (src/runtime_mouse_camera.c): the mouse turns the game's camera
+    /// itself, 1:1, instead of pushing the right stick; locked on, a sweep switches targets.
+    var mouseDirect = false
     /// bbport.ini camera_keys_dpad (src/runtime_bindings.c): with the mouse camera, the camera keys
     /// press the d-pad.
     var cameraKeysDpad = true
@@ -161,6 +164,10 @@ struct GameSettings: Equatable {
     /// BB_STEADY_CLOTH=1). Off by default: with it the game crashed after ~10 minutes uncapped at 120 Hz
     /// (docs/FINDINGS.md, 2026-12-07).
     var steadyCloth = false
+    /// bbport.ini fov: the camera's vertical field of view in degrees (30-90; the game's is 43).
+    /// run.sh scales every camera of the game's camera table by fov / 43 (scripts/fov.py), at start.
+    var fieldOfView = 43
+    static let fieldOfViewRange = 30...90
     /// bbport.ini cheats= (the Mods & Cheats window; scripts/patches.py applies them at launch).
     /// Names the launcher does not list stay as read.
     var cheats: [String] = []
@@ -186,6 +193,7 @@ struct GameSettings: Equatable {
         if let v = ini["mouse_sensitivity"].flatMap(Double.init) { mouseSensitivity = min(max(v, 0.1), 10) }
         if let v = ini["mouse_vertical"].flatMap(Double.init) { mouseVertical = min(max(v, 0.25), 4) }
         if let v = flag("mouse_invert_y") { mouseInvertY = v }
+        if let v = ini["mouse_camera"] { mouseDirect = v.lowercased() == "direct" }
         if let v = flag("camera_keys_dpad") { cameraKeysDpad = v }
         if let v = flag("pad_menu_combo") { padMenuCombo = v }
         bindings = Bindings(ini: ini)
@@ -213,6 +221,7 @@ struct GameSettings: Equatable {
         metalfxWhiteSceneFix = ini["metalfx_white_scene_fix"] == "1"
         if let v = flag("texture_compression") { textureCompression = v }
         if let v = flag("steady_cloth") { steadyCloth = v }
+        if let v = ini["fov"].flatMap(Int.init) { fieldOfView = min(max(v, Self.fieldOfViewRange.lowerBound), Self.fieldOfViewRange.upperBound) }
         cheats = Cheats.parse(ini["cheats"])
     }
 
@@ -232,6 +241,7 @@ struct GameSettings: Equatable {
         ini["mouse_sensitivity"] = String(format: "%.2f", mouseSensitivity)
         ini["mouse_vertical"] = String(format: "%.2f", mouseVertical)
         ini["mouse_invert_y"] = mouseInvertY ? "1" : "0"
+        ini["mouse_camera"] = mouseDirect ? "direct" : nil
         ini["camera_keys_dpad"] = cameraKeysDpad ? nil : "0"
         ini["pad_menu_combo"] = padMenuCombo ? "1" : "0"
         bindings.apply(to: &ini)
@@ -255,6 +265,7 @@ struct GameSettings: Equatable {
         ini["metalfx_white_scene_fix"] = metalfxWhiteSceneFix ? "1" : "0"
         ini["texture_compression"] = textureCompression ? "1" : "0"
         ini["steady_cloth"] = steadyCloth ? "1" : "0"
+        ini["fov"] = fieldOfView == 43 ? nil : String(fieldOfView)
         ini["cheats"] = Cheats.format(cheats)
     }
 

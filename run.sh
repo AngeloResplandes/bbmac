@@ -51,9 +51,20 @@ cleanup_mod_views() {
         "$PYTHON" -c 'import shutil,sys; shutil.rmtree(sys.argv[1])' "$view"
     done
 }
+# Field of view (bbport.ini fov, degrees; 43 is the game's): the camera table with every camera's
+# field of view scaled, a layer below the mods (scripts/fov.py keeps it between starts while the
+# setting and the game file are the same). A failure leaves the game's own.
+fov_layer=$out/fov
+fov=$(sed -n 's/^[[:space:]]*fov[[:space:]]*=[[:space:]]*\([0-9][0-9]*\)[[:space:]]*$/\1/p' "$BB_CONFIG" 2>/dev/null | tail -1 || true)
+if [[ -n $fov && $fov != 43 ]]; then
+    "$PYTHON" scripts/fov.py "$game" --out "$fov_layer" --fov "$fov" ||
+        { rm -rf "$fov_layer"; echo 'Field of view: its camera table could not be written; the game keeps its own'; }
+else
+    rm -rf "$fov_layer"
+fi
 game=$("$PYTHON" scripts/mods.py "$game" --out "$out" \
     --mods-dir "${BB_MODS_DIR:-$data/mods}" --config "${BB_MODS_CONFIG:-$data/mods.json}" \
-    --enabled "${BB_MODS_ENABLED:-1}")
+    --enabled "${BB_MODS_ENABLED:-1}" --layer "$fov_layer")
 # A private merged view lasts for this launch, including restarts. Cleanup only our own view.
 if [[ $game != "$(realpath "$original_game")" ]]; then
     mod_game=$game

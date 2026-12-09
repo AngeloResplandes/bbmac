@@ -59,6 +59,29 @@ uint64_t runtime_bindings_held(const bool *keys, uint32_t mouse);
 /* bbport.ini camera_keys_dpad (default on): while the mouse turns the camera, the camera keys
  * press the d-pad instead (the arrow keys then scroll menus and switch weapons and items). */
 bool runtime_bindings_camera_keys_dpad(void);
+/* How the movement and camera keys drive the sticks (runtime_pad.c), from bbport.ini:
+ *   stick_socd = last | neutral        opposite keys held together: the one pressed last wins
+ *                                      (default), or they cancel out (before 0.5.18)
+ *   stick_release_delay_ms = 0..200    the left stick keeps its direction this long after its keys
+ *                                      are released (default 60), so A -> D is never neutral
+ *   stick_circular = 0 | 1             W+A on the round gate instead of the square (default 0)
+ *   stick_turn_rate = 0..5000          degrees per second the left stick turns towards a new
+ *                                      direction, in steps of at most 30 degrees (default 900; 0:
+ *                                      it jumps)
+ * The defaults keep a sprint through direction changes: the game ends one when the stick reads
+ * neutral or jumps 45 degrees or more between two reads (Supermedo/bloodborne_pc 4b930b1). */
+typedef struct {
+    bool socd_last;
+    int release_delay_ms;
+    bool circular;
+    int turn_rate;
+} BindStick;
+const BindStick *runtime_bindings_stick(void);
+/* bbport.ini mouse_camera = stick (default) | direct: with direct, the mouse turns the game's
+ * camera itself, 1:1 (runtime_mouse_camera.c); mouse_lock_switch = 0..2000 mouse counts that
+ * switch the lock-on target with the direct camera (default 60, 0 off). */
+bool runtime_bindings_mouse_direct(void);
+int runtime_bindings_mouse_lock_switch(void);
 /* Whether any action is bound to the wheel (only then are wheel steps turned into presses). */
 bool runtime_bindings_use_wheel(void);
 /* The controller buttons (PAD_*, PAD_SELECT...) bound to pad input `input` (PAD_IS_INPUT), -1 for

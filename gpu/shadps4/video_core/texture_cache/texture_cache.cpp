@@ -7,6 +7,10 @@
 #include <xxhash.h>
 
 #include "bbport_toggles.h"
+#include <sys/sysctl.h>
+#include "bbport_image_budget.h"
+#include "bbport_memory_pressure.h"
+#include "bbport_split.h"
 #include "common/assert.h"
 #include "common/debug.h"
 #include "common/div_ceil.h"
@@ -57,6 +61,11 @@ TextureCache::TextureCache(Metal::Device& device_, Vulkan::Scheduler& scheduler_
         pressure_gc_memory = DEFAULT_PRESSURE_GC_MEMORY;
         critical_gc_memory = DEFAULT_CRITICAL_GC_MEMORY;
         trigger_gc_memory = 0;
+    }
+    // bbport: the GPU host lowers the texture marks under the system's memory pressure
+    // (bbport_memory_pressure.h; BB_MEMORY_PRESSURE).
+    if (BbSplit::Host()) {
+        BbMemoryPressure::Start();
     }
 }
 
@@ -1154,7 +1163,6 @@ void TextureCache::GarbageCollectImages() {
             const u64 charged =
                 live_reference || resident < layout ? resident : resident - layout + legacy;
             static bool marks_logged = false;
-            base_mem = base_mem > charged + (2ULL << 30) ? base_mem - charged : 2ULL << 30;
             static const u64 trig_pct = [is_low_vram] {
                 const char* e = std::getenv("BB_GC_TRIGGER");
                 return e ? std::strtoull(e, nullptr, 10) : (is_low_vram ? 70 : 70);
@@ -1167,21 +1175,74 @@ void TextureCache::GarbageCollectImages() {
                 const char* e = std::getenv("BB_GC_CRITICAL");
                 return e ? std::strtoull(e, nullptr, 10) : (is_low_vram ? 95 : 88);
             }();
-            trigger_gc_memory = base_mem / 100 * trig_pct;
-            pressure_gc_memory = base_mem / 100 * pres_pct;
-            critical_gc_memory = base_mem / 100 * crit_pct;
+            // bbport: at most an image cap from the Mac's physical memory (bbport_image_budget.h;
+            // BB_IMAGE_BUDGET_MB=<MB> sets it on any Mac, at least 256; 0: no cap).
+            static const u64 physical = [] {
+                u64 bytes = 0;
+                size_t size = sizeof bytes;
+                return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : u64{0};
+            }();
+            static const u64 cap_override = [] {
+                const char* e = std::getenv("BB_IMAGE_BUDGET_MB");
+                char* end = nullptr;
+                const u64 mb = e ? std::strtoull(e, &end, 10) : 0;
+                if (e == nullptr || end == e || *end != '\0') {
+                    return u64{0};
+                }
+                return mb == 0 ? BbImageBudget::NoCap : std::max<u64>(mb, 256) << 20;
+            }();
+            BbImageBudget::Inputs inputs;
+            inputs.working_set = base_mem;
+            inputs.charged = charged;
+            inputs.physical = physical;
+            inputs.cap_override = cap_override;
+            inputs.collect_pct = trig_pct;
+            inputs.pressure_pct = pres_pct;
+            inputs.critical_pct = crit_pct;
+            const BbImageBudget::Marks marks = BbImageBudget::Compute(inputs);
+            trigger_gc_memory = marks.collect;
+            pressure_gc_memory = marks.pressure;
+            critical_gc_memory = marks.critical;
+            // bbport: the system's memory pressure lowers the marks until it ends.
+            const int level = BbMemoryPressure::Level();
+            if (level != pressure_level) {
+                static constexpr const char* level_names[] = {"normal", "warning", "critical"};
+                const BbImageBudget::Marks next =
+                    BbImageBudget::Squeeze(marks, total_used_memory, level);
+                std::printf("Memory pressure %s: collector usage %.0f MiB, collect mark %.0f MiB "
+                            "(computed %.0f)\n",
+                            level_names[level], total_used_memory / 1048576.0,
+                            next.collect / 1048576.0, marks.collect / 1048576.0);
+                pressure_level = level;
+                pressure_used = total_used_memory;
+                pressure_report = level != 0 && total_used_memory >= next.collect;
+                pressure_freed_from = BbStats::gc_freed_images.load(std::memory_order_relaxed);
+            }
+            const BbImageBudget::Marks applied =
+                BbImageBudget::Squeeze(marks, pressure_used, pressure_level);
+            trigger_gc_memory = applied.collect;
+            pressure_gc_memory = applied.pressure;
+            critical_gc_memory = applied.critical;
             if (!marks_logged && layout != 0) {
                 marks_logged = true;
                 // bbport: with the budget, so a player's log tells where eviction starts on
                 // that Mac (Supermedo/bloodborne_pc 4009083 logs its marks the same way).
+                char cap_text[96];
+                if (marks.cap == 0) {
+                    std::snprintf(cap_text, sizeof cap_text, "no image cap");
+                } else {
+                    std::snprintf(cap_text, sizeof cap_text, "image cap %.0f MiB (%s)",
+                                  marks.cap / 1048576.0,
+                                  cap_override != 0 ? "BB_IMAGE_BUDGET_MB" : "physical memory");
+                }
                 std::printf("Texture budget: %.0f MiB, resident buffers charged as %.0f MiB "
-                            "(%.0f resident, %s); marks %.0f / %.0f / %.0f MiB "
+                            "(%.0f resident, %s); %s; marks %.0f / %.0f / %.0f MiB "
                             "(collect / pressure / critical)\n",
                             budget / 1048576.0, charged / 1048576.0, resident / 1048576.0,
                             live_reference ? "BB_GC_RESIDENT_REF=live"
                                            : "the guest memory buffers as the previous layout",
-                            trigger_gc_memory / 1048576.0, pressure_gc_memory / 1048576.0,
-                            critical_gc_memory / 1048576.0);
+                            cap_text, marks.collect / 1048576.0, marks.pressure / 1048576.0,
+                            marks.critical / 1048576.0);
             }
         }
     }
@@ -1291,6 +1352,7 @@ void TextureCache::GarbageCollectImages() {
             // had mapped there since (0x28ce9b5).
             DownloadImageMemory(image_id, true);
             ++gc_downloads;
+            BbStats::gc_writebacks.fetch_add(1, std::memory_order_relaxed);
             ++sync_downloads_this_pass;
         }
         --num_deletions;
@@ -1321,6 +1383,14 @@ void TextureCache::GarbageCollectImages() {
         configure(true);
         gc_kept = gc_kept_bytes = 0;
         lru_cache.ForEachItemBelow(below_tick, clean_up);
+    }
+    // bbport: what the first collection under a new memory pressure level freed (once per level).
+    if (pressure_report) {
+        pressure_report = false;
+        std::printf("Memory pressure: %llu images evicted, collector usage %.0f -> %.0f MiB\n",
+                    (unsigned long long)(BbStats::gc_freed_images.load(std::memory_order_relaxed) -
+                                         pressure_freed_from),
+                    pressure_used / 1048576.0, total_used_memory / 1048576.0);
     }
     // bbport: evictions under memory pressure, at most every 5 s (BB_FRAME_STATS or not).
     if (pressured || gc_downloads != 0) {

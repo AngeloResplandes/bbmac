@@ -277,3 +277,44 @@ uma vez (o cache de shaders e o arquivo Metal não tinham a marca).
       vez: o log diz `Pipeline cache: written by another build (<hex antigo>), rebuilt for shader build <hex
       novo>` e `Metal binary archive: written by another build, rebuilt ...`, o hex novo difere do da segunda
       rodada, e não aparece o erro `serdes.h:109`. Desfaça a mudança do comentário ao terminar.
+
+## Fase 5 (branch `port-supermedo-controls`)
+
+Rode do checkout (`bash scripts/macos/make_app.sh` ou `Bloodborne.command`) ou gere um pacote novo com
+`bash scripts/macos/package_app.sh` com o jogo fechado. Use o save de teste (`BB_DATA_DIR=$PWD/out/macdata`).
+
+### Task 5.2: teclado (`stick_socd`, `stick_release_delay_ms`, `stick_turn_rate`)
+
+- [ ] Correndo (Circle segurado) com W, trocar para W+A e para A: a corrida não para em nenhuma troca.
+- [ ] Correndo de lado, A → D → A rápido: a corrida não para (antes parava ao passar pelo neutro).
+- [ ] Soltar todas as teclas de movimento: o personagem para em até ~60 ms (não "escorrega").
+- [ ] Com `stick_socd=neutral`, `stick_release_delay_ms=0`, `stick_turn_rate=0` no `bbport.ini`, o comportamento
+      volta ao de antes (A+D juntos = parado).
+
+### Task 5.4: campo de visão (`fov`)
+
+- [ ] Launcher → Camera → Field of view em 60: o log do lançamento mostra `Field of view: 60 degrees (72 cameras)` e
+      a câmera abre visivelmente no jogo. Um segundo lançamento diz `(kept)`.
+- [ ] De volta a 43: nenhuma linha `Field of view` e a câmera do jogo é a original.
+- [ ] Com um mod que troque `param/gameparam/gameparam.parambnd.dcx`, o mod vence (a câmera é a dele).
+
+### Task 5.1: câmera de mouse direta (`mouse_camera=direct`)
+
+- [ ] Controls → Mouse → Turning → Direct (1:1), Mouse camera ligado. O log mostra `Mouse camera: direct mode (camera
+      update at 0x143ceaa hooked)`.
+- [ ] Clicar na janela e mover o mouse: a câmera gira sem aceleração nem atraso; parar o mouse para a câmera na hora.
+      Sensitivity, Vertical speed e Invert vertical do menu (⌘,) mudam isso ao vivo.
+- [ ] Soltar o cursor (⌘): o controle volta a girar a câmera normalmente (as escritas do jogo voltam).
+- [ ] Lock-on (R3) com mouse: um movimento rápido para o lado troca o alvo; um movimento lento não troca.
+      `mouse_lock_switch=0` desliga a troca.
+- [ ] Luneta (Monocular): o mouse gira a vista da luneta, mais devagar.
+- [ ] Cutscene e tela de carregamento com o mouse se movendo: nada de câmera torta nem crash.
+- [ ] Jogar 15 minutos com a câmera direta, sem `Crash:` no log.
+
+## Fase 6: configurações recomendadas
+
+- [x] Primeira execução com `out/macdata-rec` vazio: o `bbport.ini` recebe o perfil e o `launch.conf` recebe `BB_HARDWARE` (plano, Task 5, Step 5).
+- [ ] "Recommended Settings…" lista as mudanças e Apply as grava (Task 5, Step 6).
+- [ ] `BB_HARDWARE` de outro Mac: aparece a folha "This Mac Is Different"; "Keep My Settings" não pergunta de novo.
+- [x] Calibração no M5 (Task 7): FPS medido × 2,0736 comparado com a estimativa de 30,24, registrado no FINDINGS.
+- [x] Jogar 10 minutos com o perfil recomendado: FPS segura o limite nas ruas de Yharnam Central (anote o mínimo).

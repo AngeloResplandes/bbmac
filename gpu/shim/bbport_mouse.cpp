@@ -104,6 +104,15 @@ bool HandleEvent(SDL_Window* window, const SDL_Event& event) {
         }
         motions[next_motion++ % motions.size()] = {event.motion.timestamp, event.motion.xrel,
                                                    event.motion.yrel};
+        {
+            // The totals for the direct mouse camera (game process), scaled as the speed below.
+            const auto& settings = BbSettings::Get();
+            const float sx = event.motion.xrel * settings.mouse_sensitivity;
+            const float sy = event.motion.yrel * settings.mouse_sensitivity * settings.mouse_vertical *
+                             (settings.mouse_invert_y ? -1.0f : 1.0f);
+            __atomic_add_fetch(&s->mouse_x_q8, static_cast<s64>(std::lround(sx * 256.0f)), __ATOMIC_RELAXED);
+            __atomic_add_fetch(&s->mouse_y_q8, static_cast<s64>(std::lround(sy * 256.0f)), __ATOMIC_RELAXED);
+        }
         return true;
     case SDL_EVENT_MOUSE_WHEEL: {
         if (!captured) {

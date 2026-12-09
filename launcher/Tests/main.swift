@@ -144,6 +144,21 @@ do {
     var clothFile = IniFile(text: "")
     clothOn.apply(to: &clothFile)
     check(clothFile["steady_cloth"] == "1", "steady_cloth=1 is written")
+    check(defaults.fieldOfView == 43 && file["fov"] == nil, "field of view: the game's 43 by default, no fov key")
+    check(!defaults.mouseDirect && file["mouse_camera"] == nil, "mouse camera: stick mode by default, no key")
+    check(GameSettings(ini: IniFile(text: "mouse_camera=direct\n")).mouseDirect, "mouse_camera=direct is read")
+    var direct = GameSettings()
+    direct.mouseDirect = true
+    var directFile = IniFile(text: "")
+    direct.apply(to: &directFile)
+    check(directFile["mouse_camera"] == "direct", "mouse_camera=direct is written")
+    check(GameSettings(ini: IniFile(text: "fov=60\n")).fieldOfView == 60, "fov=60 is read")
+    check(GameSettings(ini: IniFile(text: "fov=200\n")).fieldOfView == 90, "fov is clamped to 90")
+    var wide = GameSettings()
+    wide.fieldOfView = 55
+    var wideFile = IniFile(text: "")
+    wide.apply(to: &wideFile)
+    check(wideFile["fov"] == "55", "fov=55 is written")
     check(file["game_timing"] == "fixed", "apply writes the game timing key")
     check(file["display"] == nil, "main display: no display key")
     let uuid = "37D8832A-2D66-02CA-B9F7-8F30A301B230"
@@ -1058,8 +1073,175 @@ do {
     try? fm.removeItem(at: dir)
 }
 
+// MacHardware: chip generation and variant, the launch.conf signature, this Mac.
+do {
+    let m5 = MacHardware(chip: "Apple M5", gpuCores: 8, memoryGB: 16)
+    check(m5.generation == 5 && m5.variant == .base, "M5: generation 5, base")
+    let m4max = MacHardware(chip: "Apple M4 Max", gpuCores: 40, memoryGB: 48)
+    check(m4max.generation == 4 && m4max.variant == .max, "M4 Max")
+    check(MacHardware(chip: "Apple M3 Pro", gpuCores: 18, memoryGB: 18).variant == .pro, "M3 Pro")
+    check(MacHardware(chip: "Apple M2 Ultra", gpuCores: 76, memoryGB: 192).variant == .ultra, "M2 Ultra")
+    check(MacHardware(chip: "Intel(R) Core(TM) i9", gpuCores: nil, memoryGB: 16).generation == nil, "not an M chip")
+    check(m5.signature == "Apple M5|8|16", "signature: \(m5.signature)")
+    let noCores = MacHardware(chip: "Apple M3 Max", gpuCores: nil, memoryGB: 36)
+    check(noCores.signature == "Apple M3 Max|0|36", "signature without GPU cores")
+    check(m5.description == "Apple M5, 8-core GPU, 16 GB", "description: \(m5.description)")
+    check(noCores.description == "Apple M3 Max, 36 GB", "description without GPU cores")
+    let here = MacHardware.current()
+    check(here.memoryGB > 0 && here.chip != "unknown" && !here.chip.isEmpty, "this Mac: \(here.description)")
+}
+
+// Recommendation: the capacity formula and the chosen profile (docs/DESIGN_RECOMMENDED_SETTINGS.md).
+do {
+    func mac(_ chip: String, _ cores: Int?, _ gb: Int) -> MacHardware { MacHardware(chip: chip, gpuCores: cores, memoryGB: gb) }
+    func expect(_ p: RecommendedProfile, _ output: PixelSize, _ upscaler: Upscaler, _ preset: Int, _ cap: FrameCap,
+                _ what: String, line: Int = #line) {
+        check(p.output == output && p.upscaler == upscaler && p.preset == preset && p.frameCap == cap,
+              "\(what): got \(p.summary)", line: line)
+    }
+    let m5 = Recommendation.profile(for: mac("Apple M5", 8, 16), display: PixelSize(2560, 1664))
+    expect(m5, PixelSize(1920, 1080), .metalfx, 3, .fps60, "M5 MacBook Air (measured 2026-12-07: Quality dipped to 40-50 in play)")
+    check(m5.basis == .estimated && !m5.belowMinimum, "M5: estimated")
+    expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(3456, 2234)),
+           PixelSize(3456, 1944), .metalfx, 1, .fps60, "M4 Max on its own display: the larger output, upscaled")
+    expect(Recommendation.profile(for: mac("Apple M4 Max", 40, 48), display: PixelSize(1920, 1200)),
+           PixelSize(1920, 1080), .off, 0, .fps60, "output fits the display")
+    expect(Recommendation.profile(for: mac("Apple M1", 8, 8), display: nil),
+           PixelSize(1280, 720), .metalfx, 1, .fps60, "M1 8 GB: held to 720p")
+    expect(Recommendation.profile(for: mac("Apple M3 Pro", 18, 18), display: nil),
+           PixelSize(1920, 1080), .off, 0, .fps60, "M3 Pro 18 GB")
+    expect(Recommendation.profile(for: mac("Apple M2 Ultra", 76, 192), display: PixelSize(3840, 2160)),
+           PixelSize(3840, 2160), .metalfx, 1, .fps60, "M2 Ultra")
+    expect(Recommendation.profile(for: mac("Apple M3 Max", nil, 36), display: nil),
+           PixelSize(3840, 2160), .metalfx, 3, .fps60, "no GPU core count: the variant's default")
+    expect(Recommendation.profile(for: mac("Apple M7", 8, 16), display: nil),
+           PixelSize(1920, 1080), .metalfx, 3, .fps60, "a newer chip: the newest known factor")
+    check(abs(Recommendation.estimatedSpeed(mac("Apple M5", 8, 16)) - 10.88) < 0.001, "M5 speed")
+    check(Recommendation.estimatedSpeed(mac("Intel(R) Core(TM) i9", nil, 16)) == 8, "no generation: factor 1")
+    // The M5 stand it was fitted to (FINDINGS 2026-12-07): 10.9 ms Quality, 8.9 ms Performance, 14.1 ms native.
+    let m5Speed = Recommendation.estimatedSpeed(mac("Apple M5", 8, 16))
+    let p1080 = PixelSize(1920, 1080)
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 1) - 10.9) < 0.3, "M5 Quality frame")
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 3) - 8.9) < 0.3, "M5 Performance frame")
+    check(abs(Recommendation.frameMs(speed: m5Speed, output: p1080, preset: 0) - 14.1) < 0.3, "M5 native frame")
+
+    expect(Recommendation.profile(speed: 30, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .off, 0, .fps60, "fast enough for native 1080p")
+    expect(Recommendation.profile(speed: 18, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .metalfx, 1, .fps60, "1080p MetalFX Quality")
+    expect(Recommendation.profile(speed: 300, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .off, 0, .fps60, "16 GB: held to 1080p however fast")
+    expect(Recommendation.profile(speed: 300, memoryGB: 8, display: nil, basis: .estimated),
+           PixelSize(1280, 720), .off, 0, .fps60, "8 GB: held to 720p however fast")
+    expect(Recommendation.profile(speed: 8, memoryGB: 16, display: nil, basis: .estimated),
+           PixelSize(1280, 720), .metalfx, 1, .fps60, "1080p does not fit 60: a smaller output at 60 before 30")
+    expect(Recommendation.profile(speed: 5, memoryGB: 16, display: nil, basis: .estimated),
+           p1080, .metalfx, 1, .fps30, "too slow for 60: the largest output at 30")
+    let slow = Recommendation.profile(speed: 1, memoryGB: 16, display: nil, basis: .estimated)
+    expect(slow, PixelSize(1280, 720), .metalfx, 1, .fps30, "nothing fits: the floor")
+    check(slow.belowMinimum, "below the minimum")
+    check(abs(Recommendation.measuredSpeed(throughputFPS: 50) - 48 * Recommendation.benchmarkMegapixels / 15) < 0.001,
+          "measured speed: 20 ms less the fixed 5 ms")
+    check(Recommendation.measuredSpeed(throughputFPS: 1000) == 48 * Recommendation.benchmarkMegapixels / 0.5,
+          "measured speed: a frame under the fixed part is clamped")
+
+    check(Recommendation.maxOutput(memoryGB: 8) == PixelSize(1280, 720) && Recommendation.maxOutput(memoryGB: 16) == PixelSize(1920, 1080)
+          && Recommendation.maxOutput(memoryGB: 24) == PixelSize(1920, 1080) && Recommendation.maxOutput(memoryGB: 32) == PixelSize(3840, 2160),
+          "memory limits")
+    check(Recommendation.memoryNote(memoryGB: 8)?.contains("untested") == true, "8 GB note")
+    check(Recommendation.memoryNote(memoryGB: 16)?.contains("1080p") == true, "16 GB note")
+    check(Recommendation.memoryNote(memoryGB: 32) == nil, "no note at 32 GB")
+
+    check(m5.summary == "1920 × 1080, MetalFX Performance, 60 FPS cap", "summary: \(m5.summary)")
+    check(Recommendation.profile(speed: 30, memoryGB: 16, display: nil, basis: .estimated).summary
+          == "1920 × 1080, native, 60 FPS cap", "native summary")
+    check(m5.changes(from: GameSettings()) == ["Upscaler: Off → MetalFX", "Quality: Native AA → Performance"], "changes: \(m5.changes(from: GameSettings()))")
+    var mine = GameSettings()
+    mine.ultrawide = true
+    mine.output = PixelSize(2560, 1440)
+    mine.gameTiming = .variable
+    mine.textureCompression = false
+    mine.frameCap = .fps120
+    mine.effects["effect_dof"] = false
+    mine.mouseSensitivity = 3
+    check(m5.changes(from: mine).contains("Output resolution: 2560 × 1440 → 1920 × 1080")
+          && m5.changes(from: mine).contains("Ultrawide or 16:10: on → off") && m5.changes(from: mine).contains("Frame rate cap: 120 → 60")
+          && m5.changes(from: mine).contains("Game timing: Variable → Fixed steps")
+          && m5.changes(from: mine).contains("Texture compression: off → on"), "changes list the other fields")
+    m5.apply(to: &mine)
+    check(mine.output == PixelSize(1920, 1080) && mine.upscaler == .metalfx && mine.preset == 3 && mine.frameCap == .fps60,
+          "apply: display fields")
+    check(!mine.ultrawide && mine.gameTiming == .fixed && mine.textureCompression, "apply: wide off, fixed timing, compression on")
+    check(mine.effects["effect_dof"] == false && mine.mouseSensitivity == 3, "apply leaves effects and controls alone")
+    check(m5.changes(from: mine).isEmpty, "no changes after apply")
+}
+
+// Recommendation: the newest benchmark run on this Mac replaces the estimate.
+do {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent("launcher-rec-\(getpid())")
+    try? fm.removeItem(at: folder)
+    let m5 = MacHardware(chip: "Apple M5", gpuCores: 8, memoryGB: 16)
+    func run(_ date: String, chip: String, cores: Int, fps: Double?, extra: [String: String]? = nil) {
+        func info() -> BenchmarkSystemInfo {
+            BenchmarkSystemInfo(model: "Mac17,1", chip: chip, performanceCores: 4, efficiencyCores: 6, gpuCores: cores,
+                                memoryGB: 16, macOS: "27.2", macOSBuild: "27C1", appVersion: "0.5.17", appBuild: "0.5.17",
+                                commit: nil, display: "2560x1664 @ 60 Hz", power: "AC power", lowPowerMode: false)
+        }
+        var throughput = BenchmarkCSV(text: fps == nil ? "" : "# result=ok\n")
+        // 100 frames of 1000/fps ms: averageFPS == fps.
+        throughput.frames = fps.map { Array(repeating: BenchmarkFrame(frame: 1000 / $0), count: 100) } ?? []
+        let traversal = BenchmarkCSV(text: "# result=ok\nt_ms,frame_ms\n16.7,16.7\n")
+        var summary = BenchmarkSummary(date: date, system: info(),
+                                       passes: [PassSummary(pass: .traversal, csv: traversal, samples: [], exitStatus: 0),
+                                                PassSummary(pass: .throughput, csv: throughput, samples: [], exitStatus: 0)])
+        summary.extra = extra
+        let dir = folder.appendingPathComponent(date)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? summary.json.write(to: dir.appendingPathComponent("summary.json"))
+    }
+    check(Recommendation.latestBenchmark(in: folder, for: m5) == nil, "no Benchmarks folder")
+    run("2026-12-08 20.00.00", chip: "Apple M5", cores: 8, fps: 50)
+    run("2026-12-08 19.00.00", chip: "Apple M5", cores: 8, fps: 30)
+    run("2026-12-09 10.00.00", chip: "Apple M4 Max", cores: 40, fps: 140)
+    run("2026-12-09 11.00.00", chip: "Apple M5", cores: 8, fps: 90, extra: ["BB_SPIRV_PRECISE": "vertex"])
+    run("2026-12-09 12.00.00", chip: "Apple M5", cores: 8, fps: nil)
+    try? fm.createDirectory(at: folder.appendingPathComponent("2026-12-10 09.00.00"), withIntermediateDirectories: true)
+    let latest = Recommendation.latestBenchmark(in: folder, for: m5)
+    check(latest?.date == "2026-12-08 20.00.00", "newest complete run on this Mac, no A/B: \(latest?.date ?? "none")")
+    check(latest.map { abs(($0.throughputFPS ?? 0) - 50) < 0.001 } == true, "its throughput FPS")
+    check(latest?.ran(on: m5) == true && latest?.ran(on: MacHardware(chip: "Apple M5", gpuCores: 10, memoryGB: 16)) == false,
+          "same chip, cores and memory")
+    let measured = Recommendation.profile(for: m5, display: nil, benchmark: latest)
+    check(measured.output == PixelSize(1280, 720) && measured.upscaler == .metalfx && measured.preset == 1 && measured.frameCap == .fps60,
+          "measured 50 FPS (slower than this M5's estimate): 720p MetalFX Quality, got \(measured.summary)")
+    check(measured.basis == .measured(date: "2026-12-08 20.00.00"), "basis: measured")
+    try? fm.removeItem(at: folder)
+}
+
+// launch.conf BB_HARDWARE and when the launcher applies or offers the recommended settings.
+do {
+    var conf = LaunchConfig(ini: IniFile(text: "BB_HARDWARE='Apple M5|8|16'\nBB_FRAME_STATS=1\n"))
+    check(conf.hardwareSignature == "Apple M5|8|16", "read BB_HARDWARE")
+    check(conf.extraEnvironment["BB_HARDWARE"] == nil && conf.extraEnvironment["BB_FRAME_STATS"] == "1",
+          "BB_HARDWARE is the launcher's own, not passed to the game")
+    check(LaunchConfig().hardwareSignature == nil && LaunchConfig(ini: IniFile(text: "BB_HARDWARE=\n")).hardwareSignature == nil,
+          "absent or empty")
+    var ini = IniFile()
+    conf.hardwareSignature = "Apple M4 Max|40|48"
+    conf.apply(to: &ini)
+    check(ini["BB_HARDWARE"] == "'Apple M4 Max|40|48'", "written shell-quoted: \(ini["BB_HARDWARE"] ?? "nil")")
+    check(LaunchConfig(ini: ini).hardwareSignature == conf.hardwareSignature, "round trip")
+
+    check(RecommendationPrompt.decide(settingsExist: false, saved: nil, current: "a") == .applyNow, "first start: apply")
+    check(RecommendationPrompt.decide(settingsExist: false, saved: "b", current: "a") == .applyNow, "settings deleted: apply")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: nil, current: "a") == .recordOnly, "settings from before: remember the Mac")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: "a", current: "a") == .none, "same Mac: nothing")
+    check(RecommendationPrompt.decide(settingsExist: true, saved: "b", current: "a") == .askNewMac, "another Mac: ask")
+}
+
 if failures > 0 {
     print("FAIL: launcher model, \(failures) failed")
     exit(1)
 }
-print("PASS: launcher model (ini, resolutions, settings, launch.conf, saves, launch plan, crash report, updates, session logs, native crashes, benchmark, mods and cheats, controls)")
+print("PASS: launcher model (ini, resolutions, settings, launch.conf, saves, launch plan, crash report, updates, session logs, native crashes, benchmark, mods and cheats, controls, hardware, recommended settings)")
