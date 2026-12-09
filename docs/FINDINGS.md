@@ -3272,3 +3272,43 @@ the title screen: 3 runs, 3338 MiB for the GPU; the largest buffer is 3325 MiB +
 (limit 3.938 GiB, no split), the last run ends at 4.80 GiB; 60 FPS, no Metal page faults, no
 layout fallback. Not yet measured: gameplay on a real 8 GB Mac (memory pressure and swap; see
 MACOS_BACKLOG).
+
+## 2026-12-08: the simulated 8 GB Mac (plan 2026-12-08-8gb-mac-memory, Task 4)
+
+Method: `tools/m5_pass.sh` on the M5 Air (16 GB), recorded route, 720p output, preset 3, 60 cap,
+scratch data folder. `ref720` is the plain 16 GB reference. `s8-base` adds `SMALL_MAC=8`: the
+ballast (`out/mem_ballast --lock`) locks hw.memsize minus 8 GiB (8589934592 bytes, ready), the
+Metal wired limit is 5461 MB (`sudo sysctl iogpu.wired_limit_mb=5461`, set by the user), the game
+gets 4 GiB Metal buffers and an 8 GB Mac's texture marks. Order A/B/A/B was planned; the run
+stopped after the second pass (below), so there is one reference pass and one simulated pass.
+
+| pass | outcome | FPS median | lowest | windows < 57 | windows < 50 | swap peak | compressor peak | decompr. peak | images peak | buffers | host peak | wired peak |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| ref720-1 | done, 29 windows | 59.6 | 47.2 | 2 | 1 | 1.7 GB | 5.2 GB | 510 MB/s | 1.64 GB | 3.45 GB | 4.3 GB | 6.99 GB |
+| s8-base-1 | stopped, 4 windows | 17.5 | 12.9 | 4 | 4 | 5.1 GB | 1.1 GB | 3362 MB/s | 1.25 GB | 3.45 GB | 2.1 GB | 13.78 GB |
+
+The wired peak is Mac-wide. In `s8-base-1` it includes the ballast's 8 GiB lock (and the roughly
+2 GB macOS wires on its own), so the game side is about 3.8 GB. The decompression median is not
+in the stall report (only first, peak and last are); the peaks are shown.
+
+`s8-base-1` never reached `Benchmark: done`. After 4 Frame stats windows the log has:
+
+- `Crash: the GPU stopped making progress (3075 ms)`
+- `STOP: GPU watchdog: tick 849 committed, 846 complete, no progress for 3075 ms` (event 846)
+- `Crash: the GPU process stopped unexpectedly (host process exited with status 75)`
+
+GPU run sizes on the simulated Mac (`s8-base-1.log`): arena layout runs, largest Metal buffer
+4.0 GiB, buffers at most 6.0 GiB in all and 3.938 GiB in one; 3 runs, 3338.1 MiB of guest memory
+mapped for the GPU, arena 0x7000000000 + 6144 MiB; GPU memory at start 0 MiB resident, Metal
+working set 5461 MiB; memory pressure reaction off.
+
+Before the stop the machine was deep in swap: swap 3.9 GB at the first window and 5.1 GB at the
+last, decompression 3 GB/s, 41 of 80 printed spikes over 50 ms, 72% of them `gpu_ahead`.
+
+Decision (Step 5): the game stops (`Crash:` and `STOP:` in the log), so the branch is "stop and
+debug that first". Tasks 5-7 and the targets (FPS median >= 57, at most 5 windows under 50, swap
+<= 1.5 GB, decompression median <= 50 MB/s) are not judged on this data: the simulated pass
+failed them anyway (17.5 median, swap 5.1 GB, decompression peak 3362 MB/s). The remaining
+passes (ref720-2, s8-base-2) were not run. Open question for the debugging: whether the GPU stall
+is the 5461 MB Metal wired limit plus 8 GiB ballast starving the GPU (swap-bound, not a hang),
+or a fault in the 4 GiB-buffer runs path.
